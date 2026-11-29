@@ -161,6 +161,9 @@ it('reviews a two-file change and only applies it to an unchanged owned reposito
             $actions[] = ['tool'=>'patch','patch'=>"--- a/check.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-ok\n"];
             array_push($actions, $finish, $finish);
         }
+        if ($decision === 'provider-retry') {
+            $sequence->push(['error'=>'busy'], 503);
+        }
         foreach ($actions as $action) {
             $sequence->push(['choices'=>[['message'=>['content'=>json_encode($action)]]]]);
         }
@@ -198,6 +201,7 @@ it('reviews a two-file change and only applies it to an unchanged owned reposito
         }
         $this->getJson("$url/runs/$id")->assertOk()->assertJsonPath('status', 'verified');
         expect(DB::table('run_events')->where('kind','test')->orderBy('id')->pluck('exit_code')->all())->toBe([1, 0]);
+        expect(DB::table('run_events')->where('kind','provider_retry')->count())->toBe($decision === 'provider-retry' ? 1 : 0);
         expect(file_get_contents($dir.'/answer.txt'))->toBe("old\n");
         $this->actingAs(User::factory()->create())->postJson("$url/runs/$id/apply")->assertNotFound();
         $this->actingAs($user);
@@ -213,7 +217,7 @@ it('reviews a two-file change and only applies it to an unchanged owned reposito
             expect($deferred)->toBeLessThan($baseline)->and($baseline)->toBeLessThan($patched);
             $decision = 'apply';
         }
-        if ($decision === 'edit') {
+        if ($decision === 'edit' || $decision === 'provider-retry') {
             $decision = 'apply';
         }
         if ($decision === 'conflict') {
@@ -227,7 +231,7 @@ it('reviews a two-file change and only applies it to an unchanged owned reposito
     } finally {
         File::deleteDirectory($dir);
     }
-})->with(['apply', 'reject', 'conflict', 'cancel', 'early', 'failures', 'limit', 'stale', 'manual', 'extra', 'clarify', 'edit', 'disconnect', 'baseline', 'retry-worker', 'empty-review', 'folder-auto-apply']);
+})->with(['apply', 'reject', 'conflict', 'cancel', 'early', 'failures', 'limit', 'stale', 'manual', 'extra', 'clarify', 'edit', 'disconnect', 'baseline', 'retry-worker', 'empty-review', 'folder-auto-apply', 'provider-retry']);
 
 it('keeps a valid action when optional progress is unusable', function ($progress) {
     $action = \App\Services\Harness\AgentAction::parse(json_encode(['tool'=>'list','progress'=>$progress]), ['test']);

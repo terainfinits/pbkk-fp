@@ -40,9 +40,12 @@ class SenopatiAgent
             $response = Http::withToken($key)->connectTimeout(min(10, $timeout))->timeout($timeout)
                 ->withoutRedirecting()->withBody($body, 'application/json')->post($endpoint);
         } catch (\Illuminate\Http\Client\ConnectionException $e) {
-            throw new RuntimeException(\App\Services\SenopatiConnection::describe($e));
+            throw new ProviderUnavailable(\App\Services\SenopatiConnection::describe($e), 0, $e);
         }
         if ($this->recordBody) ($this->recordBody)('response', $response->body(), $response->status());
+        if ($response->status() === 429 || $response->serverError()) {
+            throw new ProviderUnavailable('Senopati sedang sibuk atau gangguan (HTTP '.$response->status().').');
+        }
         if (!$response->successful()) {
             throw new RuntimeException('Senopati mengembalikan HTTP '.$response->status().'. Periksa akses API dan model.');
         }

@@ -127,13 +127,24 @@ class RunCodingAgent implements ShouldQueue
                 }
                 $recorded = count($messages);
                 $this->trace('trace_instruction', $instruction);
-                $started = hrtime(true);
-                $this->event('provider_wait', 'Menunggu respons Senopati');
-                try {
-                    $raw = $agent->next($request, max(1, min(120, $deadline - time())));
-                } catch (Throwable $e) {
-                    $this->event('provider_failed', $e->getMessage(), null, (int) ((hrtime(true)-$started)/1e6));
-                    throw $e;
+                // A slow or overloaded gateway should not end the run; retry while time remains.
+                for ($attempt = 1; ; $attempt++) {
+                    $started = hrtime(true);
+                    $this->event('provider_wait', $attempt === 1 ? 'Menunggu respons Senopati' : "Menunggu respons Senopati (percobaan $attempt)");
+                    try {
+                        $raw = $agent->next($request, max(1, min(120, $deadline - time())));
+                        break;
+                    } catch (Throwable $e) {
+                        $elapsed = (int) ((hrtime(true)-$started)/1e6);
+                        if ($e instanceof \App\Services\Harness\ProviderUnavailable && $attempt < 3 && $deadline - time() > 30) {
+                            $this->event('provider_retry', $e->getMessage().' Mencoba lagi.', null, $elapsed);
+                            $check();
+                            sleep(min(5 * $attempt, 10));
+                            continue;
+                        }
+                        $this->event('provider_failed', $e->getMessage(), null, $elapsed);
+                        throw $e;
+                    }
                 }
                 $this->event('provider_done', 'Respons Senopati diterima', null, (int) ((hrtime(true)-$started)/1e6));
                 $this->trace('trace_reply', $raw);

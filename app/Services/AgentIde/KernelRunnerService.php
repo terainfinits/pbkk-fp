@@ -29,7 +29,8 @@ class KernelRunnerService
 
     public function detectKernels(): array
     {
-        $pythonVersion = $this->execVersion('python --version') ?: $this->execVersion('python3 --version');
+        $python = $this->pythonExecutable();
+        $pythonVersion = $this->execVersion($python.' --version');
         $phpVersion = $this->execVersion('php -v');
         if ($phpVersion && preg_match('/PHP\s+([0-9.]+)/i', $phpVersion, $m)) {
             $phpVersion = 'PHP ' . $m[1];
@@ -41,7 +42,7 @@ class KernelRunnerService
                 'name' => 'Python 3 Kernel',
                 'available' => !empty($pythonVersion),
                 'version' => $pythonVersion ?: 'Not Detected',
-                'executable' => 'python',
+                'executable' => $python,
             ],
             'php' => [
                 'name' => 'PHP Kernel',
@@ -56,6 +57,12 @@ class KernelRunnerService
                 'executable' => 'node',
             ],
         ];
+    }
+
+    // Many Linux distributions ship only `python3`; Windows usually exposes `python`.
+    private function pythonExecutable(): string
+    {
+        return $this->execVersion('python3 --version') ? 'python3' : 'python';
     }
 
     private function execVersion(string $command): ?string
@@ -129,8 +136,9 @@ class KernelRunnerService
     private function resolveRuntime(string $language): array
     {
         return match (true) {
-            in_array($language, ['python', 'py']) => ['python', 'py', 'Python 3 Kernel'],
+            in_array($language, ['python', 'py']) => [$this->pythonExecutable(), 'py', 'Python 3 Kernel'],
             in_array($language, ['javascript', 'js', 'node', 'typescript', 'ts']) => ['node', 'js', 'Node.js Kernel'],
+            PHP_OS_FAMILY !== 'Windows' && in_array($language, ['shell', 'sh', 'bash'], true) => ['bash', 'sh', 'Bash Kernel'],
             in_array($language, ['shell', 'sh', 'bash', 'powershell', 'ps1', 'bat']) => ['powershell', 'ps1', 'Powershell Kernel'],
             default => ['php', 'php', 'PHP Kernel'],
         };

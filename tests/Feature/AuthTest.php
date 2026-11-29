@@ -12,8 +12,8 @@ beforeEach(function () {
 
 test('guest sees auth pages and cannot access the ide or its api', function () {
     $this->get('/')->assertRedirect(route('login'));
-    $this->get(route('login'))->assertOk()->assertSee('Auth/Login');
-    $this->get(route('register'))->assertOk()->assertSee('Auth/Register');
+    $this->get(route('login'))->assertOk()->assertInertia(fn ($page) => $page->component('Auth/Login'));
+    $this->get(route('register'))->assertOk()->assertInertia(fn ($page) => $page->component('Auth/Register'));
     $this->get(route('ide.index'))->assertRedirect(route('login'));
     $this->getJson(route('ide.api.tree'))->assertUnauthorized();
     $this->postJson(route('ide.api.file.save'), [])->assertUnauthorized();
