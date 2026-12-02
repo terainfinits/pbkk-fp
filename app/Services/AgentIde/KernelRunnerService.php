@@ -37,7 +37,6 @@ class KernelRunnerService
                 'version' => 'Alpine Python 3',
                 'executable' => 'docker',
             ],
-            ],
             'php' => [
                 'name' => 'PHP Kernel (Docker)',
                 'available' => !empty($dockerAvailable),
