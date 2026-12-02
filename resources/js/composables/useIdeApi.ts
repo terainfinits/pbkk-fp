@@ -17,6 +17,7 @@ export interface IdeRoutes {
   agentPrompt: string;
   chats?: string;
   terminalExecute: string;
+  terminalSession: string;
 }
 
 export const defaultRoutes: IdeRoutes = {
@@ -32,6 +33,7 @@ export const defaultRoutes: IdeRoutes = {
   agentPrompt: '/ide/api/agent/prompt',
   chats: '/ide/api/chats',
   terminalExecute: '/ide/api/terminal/execute',
+  terminalSession: '/ide/api/terminal/session',
 };
 
 function csrf(): string {
@@ -147,8 +149,17 @@ deleteFile: (path: string) => post(scope(routes.fileDelete), { path }),
     exportChatUrl: (id: number) => scope(`${chatsEndpoint}/${id}/export`),
     deleteChatSession: (id: number) => del(scope(`${chatsEndpoint}/${id}`)),
     terminalExecute: (command: string, cwd = '') =>
-      post(scope(routes.terminalExecute), { command, cwd }),
+      post(routes.terminalExecute, { command, cwd }),
+    createTerminalSession: () =>
+      post<TerminalSessionResponse>(routes.terminalSession, {}),
   };
+}
+
+export interface TerminalSessionResponse {
+  session_id: string;
+  ticket: string;
+  ws_url: string;
+  expires_in: number;
 }
 
 export type IdeApi = ReturnType<typeof createIdeApi>;
