@@ -50,6 +50,7 @@
             "@php artisan key:generate",
             "@php artisan migrate --force",
             "npm install",
+            "npm --prefix terminal-gateway install",
             "npm run build",
             "docker build -t sandbox-runner:latest ."
         ],
