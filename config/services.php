@@ -5,6 +5,7 @@
 
 return [
     'ide_runner_image' => env('IDE_RUNNER_IMAGE'),
+    'ide_runner_optional' => (bool) env('IDE_RUNNER_OPTIONAL', false),
 
     /*
     |--------------------------------------------------------------------------

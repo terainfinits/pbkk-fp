@@ -29,6 +29,9 @@ class Projects
             } catch (\RuntimeException) {
                 return 'Git tidak dapat dijalankan oleh Laravel.';
             }
+            if (config('services.ide_runner_optional')) {
+                return null;
+            }
             if (!$image) return 'Runner belum dikonfigurasi. Isi IDE_RUNNER_IMAGE dengan image tes proyek.';
             $probe = new \Symfony\Component\Process\Process(['docker','image','inspect','--format','{{.Id}}',$image]);
             try {
@@ -77,7 +80,7 @@ class Projects
     public function folderWorkspace(): int
     {
         $path = realpath(base_path('folder-generated'));
-        $image = config('services.ide_runner_image');
+        $image = config('services.ide_runner_image') ?: 'none';
         $reason = $this->reason($path ?: '', $image);
         abort_if($reason !== null, 422, $reason ?? '');
         return DB::transaction(function () use ($path, $image) {

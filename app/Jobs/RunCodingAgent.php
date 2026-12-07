@@ -58,6 +58,19 @@ class RunCodingAgent implements ShouldQueue
         $this->event($kind, $text);
     }
 
+    private function dockerAvailable(?string $image): bool
+    {
+        if (!$image || $image === 'none') {
+            return false;
+        }
+        try {
+            return (new \Symfony\Component\Process\Process(['docker', 'image', 'inspect', '--format', '{{.Id}}', $image]))
+                ->setTimeout(5)->run() === 0;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
     public function handle(Repository $repo, Tools $tools): void
     {
         if (!$this->row()->where('status', 'queued')->update(['status' => 'running', 'stop_reason' => null, 'updated_at' => now()])) {
@@ -78,7 +91,7 @@ class RunCodingAgent implements ShouldQueue
             $system .= ' /no_think. Output raw JSON only. For patch use --- a/path, +++ b/path, numbered @@ -old,count +new,count @@ headers, and exact context lines prefixed by a space. After every tool, inspect its result. Respect the requested order of operations. Finish only when the task is complete.';
             $images = ['test' => $space->image] + json_decode($space->extra_checks ?? '[]', true);
             $system .= ' Inspect first, then submit {"tool":"plan","goal":"...","files":["..."],"steps":["..."],"criteria":[{"description":"...","check":"test"}]}. Check names: '.implode(', ', array_keys($images)).'. Use manual for criteria needing human inspection. Before planning ask a blocking question with {"tool":"ask","question":"..."}. After green tests finish with {"tool":"finish","summary":"what changed or why no change was needed","evidence":["one specific observation for each criterion in order"]}.';
-            $system .= ' Inspect and plan before modifying files. Run baseline tests before edits when requested. Read each existing file before editing it. Prefer {"tool":"edit","path":"relative","old":"unique exact substring","new":"replacement"}. In a patch, use /dev/null as the old path only for a file that does not exist. Edit one file per action.';
+            $system .= ' Inspect and plan before modifying files. Run baseline tests before edits when requested. Read each existing file before editing it. Prefer {"tool":"edit","path":"relative","old":"unique exact substring","new":"replacement"} for existing files, and {"tool":"edit","path":"relative","old":"","new":"full file content"} to create a new file. In a patch, use /dev/null as the old path only for a file that does not exist. Edit one file per action.';
             $system .= ' Sertakan progress berupa satu kalimat singkat dalam bahasa Indonesia tentang tujuan aksi berikutnya, maksimum 160 karakter. Sebut file atau pemeriksaan terkait. Laporkan keberhasilan hanya setelah menerima hasil tool. Jangan sertakan penalaran internal, kredensial, atau isi file.';
             $messages = [['role' => 'system', 'content' => $system], ['role' => 'user', 'content' => $run->task]];
             if ($run->clarifications) {
@@ -87,7 +100,8 @@ class RunCodingAgent implements ShouldQueue
             $this->row()->update(['phase' => 'planning']);
             $plan = $evidence = null;
             $inspected = false;
-            $baselineCaptured = false;
+            $skipDocker = (bool) config('services.ide_runner_optional') && !$this->dockerAvailable($space->image);
+            $baselineCaptured = $skipDocker;
             $invalid = 0;
             $status = 'review';
             $reason = 'step_limit';
@@ -116,8 +130,10 @@ class RunCodingAgent implements ShouldQueue
                 $check();
                 $failure = 'provider_error';
                 $instruction = !$inspected ? 'Use read or list to inspect the repo first.' :
-                    (!$plan ? 'Planning phase. Now return {"tool":"plan","goal":"...","files":["..."],"steps":["..."],"criteria":[{"description":"...","check":"test"}]} using the task details. You may read additional files first.' :
-                    'Coding phase. Use edit for existing files, test to verify, finish with summary and one evidence string per criterion after tests pass.');
+                    (!$plan ? 'Planning phase. Now return {"tool":"plan","goal":"...","files":["..."],"steps":["..."],"criteria":[{"description":"...","check":"'.($skipDocker ? 'manual' : 'test').'"}]} using the task details. You may read additional files first.' :
+                    ($skipDocker
+                        ? 'Coding phase (no Docker runner). Use edit to create or modify files (use old:"" for new files or full replacement), then immediately call finish with summary and one evidence string per criterion. Do NOT call test.'
+                        : 'Coding phase. Use edit for existing files, test to verify, finish with summary and one evidence string per criterion after tests pass.'));
                 $this->turn = $step + 1;
                 $this->activity = 'provider-'.bin2hex(random_bytes(6));
                 $request = [...$messages, ['role' => 'user', 'content' => $instruction]];
@@ -160,7 +176,7 @@ class RunCodingAgent implements ShouldQueue
                     $path = $a['path'] ?? '';
                     $label = match ($tool) {
                         'read' => "Membaca $path", 'edit' => "Mengedit $path", 'patch' => 'Menerapkan patch',
-                        'list' => 'Memeriksa daftar file', 'search' => 'Mencari dalam repository',
+                        'list' => 'Memeriksa daftar file', 'search' => 'Mencari "'.mb_substr((string) ($a['text'] ?? ''), 0, 40).'" dalam repository',
                         'plan' => 'Memeriksa rencana', 'ask' => 'Meminta klarifikasi',
                         'finish' => 'Memeriksa syarat selesai', 'test' => 'Menjalankan tes di Docker',
                     };
@@ -189,11 +205,11 @@ class RunCodingAgent implements ShouldQueue
                         if (count($a['evidence']) !== count($plan['criteria'])) {
                             throw new RuntimeException('Provide evidence for every criterion in order.');
                         }
-                        if ($testCode === 0) {
+                        if ($testCode === 0 || $skipDocker) {
                             $evidence = $a;
-                            $manual = in_array('manual', array_column($plan['criteria'], 'check'), true);
+                            $manual = $skipDocker || in_array('manual', array_column($plan['criteria'], 'check'), true);
                             $status = $manual ? 'review' : 'verified';
-                            $this->event('completed', $manual ? 'Menunggu pemeriksaan manual' : 'Verifikasi selesai');
+                            $this->event('completed', $skipDocker ? 'Selesai (tinjauan manual, tanpa Docker)' : ($manual ? 'Menunggu pemeriksaan manual' : 'Verifikasi selesai'));
                             $reason = $manual ? 'manual_check_required' : 'completed';
                             break;
                         }
@@ -211,9 +227,9 @@ class RunCodingAgent implements ShouldQueue
                     $result = match ($tool) {
                         'list' => implode("\n", $tools->files($dir)),
                         'search' => $tools->search($dir, $a['text'] ?? ''),
-                        'read' => $tools->read($dir, $a['path'] ?? '', $a['start'] ?? 1, $a['count'] ?? 100),
+                        'read' => $tools->read($dir, $a['path'] ?? '', $a['start'] ?? 1, $a['count'] ?? 250),
                         'patch' => $repo->applyToolPatch($dir, $a['patch'] ?? ''),
-                        'edit' => $tools->edit($dir, $a['path'], $a['old'], $a['new']),
+                        'edit' => $tools->edit($dir, $a['path'], (string) ($a['old'] ?? ''), $a['new']),
                         'plan' => 'Plan accepted. Implement and test.',
                         'test' => null,
                         default => throw new RuntimeException('Unknown tool'),
@@ -228,6 +244,15 @@ class RunCodingAgent implements ShouldQueue
                         $result = 'Patch applied to worktree.';
                     }
                     if ($tool === 'test') {
+                        if ($skipDocker) {
+                            $result = 'Docker runner tidak tersedia (mode tanpa Docker). Lanjutkan perubahan atau panggil finish untuk tinjauan manual.';
+                            $this->event('completed', 'Pengujian Docker dilewati (mode tanpa Docker)');
+                            $invalid = 0;
+                            $this->trace('trace_result', $result);
+                            $messages[] = ['role' => 'assistant', 'content' => substr((string) $raw, 0, 12000)];
+                            $messages[] = ['role' => 'user', 'content' => $result];
+                            continue;
+                        }
                         $this->row()->update(['phase' => 'testing']);
                         $snapshot = $dir.'-snapshot';
                         File::ensureDirectoryExists($snapshot);

@@ -19,6 +19,7 @@
     </source>
     <php>
         <env name="HARNESS_WORKER_MODE" value="managed"/>
+        <env name="IDE_RUNNER_OPTIONAL" value="false"/>
         <env name="APP_ENV" value="testing"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>

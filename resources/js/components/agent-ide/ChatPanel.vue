@@ -1,49 +1,91 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 
-const props = defineProps<{ blockedReason: string; startAgent: (text: string) => Promise<boolean> }>();
+const props = defineProps<{
+    blockedReason: string;
+    startAgent: (text: string) => Promise<boolean>;
+}>();
 const prompt = ref('');
 
 async function submit() {
-  const text = prompt.value;
-  if (props.blockedReason || !text.trim()) return;
-  if (await props.startAgent(text) && prompt.value === text) prompt.value = '';
+    const text = prompt.value;
+    if (props.blockedReason || !text.trim()) return;
+    if ((await props.startAgent(text)) && prompt.value === text)
+        prompt.value = '';
 }
 </script>
 
 <template>
-  <aside class="chat-panel bg-[#0e1424] border-l border-slate-800 flex flex-col shrink-0">
-    <header class="flex items-center gap-3 border-b border-slate-800 px-4 py-3">
-      <i class="fa-solid fa-robot rounded-lg bg-indigo-600 p-2.5 text-white" aria-hidden="true"></i>
-      <div>
-        <h2 class="text-sm font-semibold">Tanya</h2>
-        <p class="text-xs text-slate-400">Tugas coding dengan Senopati</p>
-      </div>
-    </header>
-    <slot name="agent" />
-    <!-- Prompt input -->
-    <form class="space-y-2 border-t border-slate-800 bg-[#0b0f1a] p-3" @submit.prevent="submit">
-      <p v-if="blockedReason" id="prompt-blocked" role="status" class="text-xs text-amber-300">{{ blockedReason }}</p>
-      <textarea
-        v-model="prompt"
-        rows="3"
-        aria-label="Prompt tugas coding"
-        :aria-describedby="blockedReason ? 'prompt-blocked' : undefined"
-        class="w-full select-text resize-y rounded-xl border border-slate-700 bg-slate-900 p-3 text-sm text-slate-200 outline-none placeholder:text-slate-400 focus:border-indigo-400"
-        placeholder="Apa yang ingin dikerjakan?"
-        @keydown.enter.exact.prevent="submit"
-      ></textarea>
-      <div class="flex items-center justify-between">
-        <span class="text-[10px] text-slate-500 font-mono">Shift+Enter untuk baris baru</span>
-        <button
-          type="submit"
-          :disabled="!!blockedReason || !prompt.trim()"
-          class="px-4 py-2 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 disabled:opacity-50 text-white font-semibold text-xs rounded-lg shadow-lg shadow-indigo-500/20 flex items-center gap-1.5 transition"
+    <aside
+        class="chat-panel flex shrink-0 flex-col border-l border-slate-800 bg-[#0b0f1a]"
+    >
+        <header
+            class="flex h-10 shrink-0 items-center justify-between border-b border-slate-800 bg-[#0d1322] px-3.5"
         >
-          <i class="fa-solid fa-paper-plane"></i>
-          <span>Kirim</span>
-        </button>
-      </div>
-    </form>
-  </aside>
+            <div class="flex items-center gap-2">
+                <span
+                    class="flex h-5 w-5 items-center justify-center rounded-md border border-indigo-500/30 bg-indigo-600/20 text-indigo-400"
+                >
+                    <i
+                        class="fa-solid fa-wand-magic-sparkles text-[10px]"
+                        aria-hidden="true"
+                    ></i>
+                </span>
+                <h2 class="text-xs font-semibold tracking-wide text-slate-200">
+                    Senopati Agent
+                </h2>
+            </div>
+            <span
+                class="rounded border border-slate-700/70 bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-400"
+                >Harness</span
+            >
+        </header>
+        <slot name="agent" />
+        <!-- Prompt input -->
+        <form
+            class="space-y-2 border-t border-slate-800 bg-[#090d16] p-2.5"
+            @submit.prevent="submit"
+        >
+            <p
+                v-if="blockedReason"
+                id="prompt-blocked"
+                role="status"
+                class="flex items-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-950/30 px-2.5 py-1.5 text-[11px] leading-snug text-amber-300"
+            >
+                <i
+                    class="fa-solid fa-circle-info shrink-0 text-[10px] text-amber-400"
+                    aria-hidden="true"
+                ></i>
+                <span>{{ blockedReason }}</span>
+            </p>
+            <div
+                class="rounded-xl border border-slate-700/90 bg-[#0e1424] transition-colors focus-within:border-indigo-500/80"
+            >
+                <textarea
+                    v-model="prompt"
+                    rows="3"
+                    aria-label="Prompt tugas coding"
+                    :aria-describedby="
+                        blockedReason ? 'prompt-blocked' : undefined
+                    "
+                    class="block w-full resize-y bg-transparent px-3 pt-2.5 pb-1.5 text-[13px] leading-snug text-slate-100 outline-none select-text placeholder:text-slate-500"
+                    placeholder="Jelaskan perubahan kode atau bug yang ingin diperbaiki…"
+                    @keydown.enter.exact.prevent="submit"
+                ></textarea>
+                <div class="flex items-center justify-between px-2.5 pt-1 pb-2">
+                    <span class="font-mono text-[10px] text-slate-500"
+                        >Enter kirim · Shift+Enter baris baru</span
+                    >
+                    <button
+                        type="submit"
+                        :disabled="!!blockedReason || !prompt.trim()"
+                        class="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1 text-[11px] font-medium text-white shadow-sm shadow-indigo-500/20 transition hover:bg-indigo-500 disabled:opacity-40 disabled:hover:bg-indigo-600"
+                    >
+                        <i class="fa-solid fa-arrow-up text-[10px]"></i>
+                        <span>Kirim</span>
+                    </button>
+                </div>
+            </div>
+        </form>
+    </aside>
 </template>

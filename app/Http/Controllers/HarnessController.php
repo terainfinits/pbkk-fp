@@ -139,7 +139,9 @@ class HarnessController extends Controller
                 $this->enqueue($run);
                 return response()->noContent();
             }
-            $allowed = $action === 'apply' ? ['verified'] : ['verified', 'review', 'conflict', 'awaiting_input'];
+            $allowed = $action === 'apply'
+                ? (config('services.ide_runner_optional') ? ['verified', 'review'] : ['verified'])
+                : ['verified', 'review', 'conflict', 'awaiting_input'];
             abort_unless($query->whereIn('status', $allowed)->update(['status' => 'deciding']), 409);
             if ($action === 'apply') {
                 try {

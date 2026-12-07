@@ -18,44 +18,111 @@ class Tools
             fn ($p) => $p !== '' && !preg_match('~(?:^|/)(?:\.env(?:\.|$)|\.git(?:/|$)|vendor/|node_modules/)~i', $p)));
     }
 
-    public function read(string $dir, string $path, int $start = 1, int $count = 100): string
+    public function read(string $dir, string $path, int $start = 1, int $count = 250): string
     {
+        if (!preg_match('~^[a-zA-Z0-9._/-]+$~D', $path)
+            || str_starts_with($path, '/')
+            || str_contains($path, '..')
+            || preg_match('~(?:^|/)(?:\.env(?:\.|$)|\.git(?:/|$)|vendor/|node_modules/)~i', $path)) {
+            throw new RuntimeException('File di luar cakupan.');
+        }
+        if (!in_array($path, $this->files($dir), true)) {
+            throw new RuntimeException("File '$path' belum ada di repository. Jangan baca lagi; gunakan tool edit dengan old=\"\" untuk membuatnya.");
+        }
         $full = realpath($dir.DIRECTORY_SEPARATOR.$path);
-        if (!in_array($path, $this->files($dir), true) || !$full ||
-            !str_starts_with($full, realpath($dir).DIRECTORY_SEPARATOR) || is_link($dir.'/'.$path) || !is_file($full)) {
+        if (!$full || !str_starts_with($full, realpath($dir).DIRECTORY_SEPARATOR) || is_link($dir.'/'.$path) || !is_file($full)) {
             throw new RuntimeException('File di luar cakupan.');
         }
         $file = new \SplFileObject($full);
-        $file->seek(max(0, $start - 1));
+        $file->seek(PHP_INT_MAX);
+        $totalLines = $file->key() + 1;
+        $start = max(1, $start);
+        $limit = min(300, max(1, $count));
+        $file->seek($start - 1);
         $lines = [];
-        while (!$file->eof() && count($lines) < min(150, max(1, $count))) {
+        while (!$file->eof() && count($lines) < $limit) {
             $lines[] = substr($file->fgets(), 0, 2000);
         }
-        return substr(implode('', $lines), 0, 12000);
+        $content = substr(implode('', $lines), 0, 12000);
+        $end = $start + count($lines) - 1;
+        if (!$file->eof() && $end < $totalLines) {
+            $content .= "\n[Truncated: showing lines {$start}-{$end} of {$totalLines}. Call read with start=".($end + 1).' to inspect the rest of the file.]';
+        }
+        return $content;
     }
 
     public function edit(string $dir, string $path, string $old, string $new): string
     {
-        // Generate a git patch against the indexed text so path and staging checks are shared.
-        if (!preg_match('~^[a-zA-Z0-9._/-]+$~D', $path) || !in_array($path, $this->files($dir), true)
+        if (!preg_match('~^[a-zA-Z0-9._/-]+$~D', $path)
+            || str_starts_with($path, '/')
+            || str_contains($path, '..')
+            || preg_match('~(?:^|/)(?:\.env(?:\.|$)|\.git(?:/|$)|vendor/|node_modules/)~i', $path)) {
+            throw new RuntimeException('Choose a valid relative text file path inside the workspace.');
+        }
+
+        $root = realpath($dir);
+        if (!$root) {
+            throw new RuntimeException('Workspace worktree not found.');
+        }
+
+        $old = str_replace("\r\n", "\n", $old);
+        $new = str_replace("\r\n", "\n", $new);
+        $tracked = in_array($path, $this->files($dir), true);
+
+        // Allow creating a brand-new file when old is empty and the file does not exist yet.
+        if (!$tracked) {
+            $target = $root.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $path);
+            if (file_exists($target) || is_link($target)) {
+                throw new RuntimeException('File already exists outside tracked files.');
+            }
+            if ($old !== '') {
+                throw new RuntimeException('File does not exist. Supply empty old ("") to create a new file.');
+            }
+            $parent = dirname($target);
+            \Illuminate\Support\Facades\File::ensureDirectoryExists($parent);
+            $realParent = realpath($parent);
+            if (!$realParent || ($realParent !== $root && !str_starts_with($realParent, $root.DIRECTORY_SEPARATOR))) {
+                throw new RuntimeException('Target directory is outside workspace.');
+            }
+            if (file_put_contents($target, $new) === false) {
+                throw new RuntimeException('Gagal membuat file baru.');
+            }
+            $this->repo->git($dir, ['add', '--', $path]);
+            return 'File created.';
+        }
+
+        // Validate tracked regular text file inside the isolated worktree before writing.
+        $full = realpath($dir.DIRECTORY_SEPARATOR.$path);
+        if (!$full || !str_starts_with($full, $root.DIRECTORY_SEPARATOR)
+            || is_link($dir.'/'.$path) || !is_file($full)
             || !str_starts_with($this->repo->git($dir, ['ls-files', '--stage', '--', $path]), '100')) {
             throw new RuntimeException('Choose a tracked regular text file.');
         }
         $before = $this->repo->git($dir, ['show', ':'.$path]);
-        $old = str_replace("\r\n", "\n", $old);
-        $new = str_replace("\r\n", "\n", $new);
-        if (strlen($before) > 40000 || str_contains($before, "\0") || !str_ends_with($before, "\n")
-            || $old === '' || $old === $new || substr_count($before, $old) !== 1) {
-            throw new RuntimeException('Read the file and supply one unique exact old substring, or use patch.');
+        $hasCrlf = str_contains($before, "\r\n");
+        $beforeNorm = str_replace("\r\n", "\n", $before);
+        if (strlen($before) > 40000 || str_contains($before, "\0")) {
+            throw new RuntimeException('File terlalu besar atau bukan file teks.');
         }
-        $after = str_replace($old, $new, $before);
-        if (!str_ends_with($after, "\n")) {
-            throw new RuntimeException('Preserve the final newline or use patch.');
+        if ($old === '') {
+            if ($new === '' || $new === $beforeNorm) {
+                throw new RuntimeException('Read the file and supply one unique exact old substring, or provide full new file content.');
+            }
+            $afterNorm = $new;
+        } else {
+            if ($old === $new || substr_count($beforeNorm, $old) !== 1) {
+                $hits = $old === '' ? 0 : substr_count($beforeNorm, $old);
+                throw new RuntimeException($hits === 0
+                    ? "The 'old' substring was not found in '$path'. Read the actual lines first, or use old=\"\" with full file content to overwrite."
+                    : "The 'old' substring matched {$hits} times in '$path'; include more surrounding context so it matches once.");
+            }
+            $afterNorm = str_replace($old, $new, $beforeNorm);
         }
-        $removed = explode("\n", substr($before, 0, -1));
-        $added = explode("\n", substr($after, 0, -1));
-        $diff = "--- a/$path\n+++ b/$path\n@@ -1,".count($removed).' +1,'.count($added)." @@\n";
-        $this->repo->applyToolPatch($dir, $diff.'-'.implode("\n-", $removed)."\n+".implode("\n+", $added)."\n");
+        $after = $hasCrlf ? str_replace("\n", "\r\n", $afterNorm) : $afterNorm;
+        if (file_put_contents($full, $after) === false) {
+            throw new RuntimeException('Gagal menulis perubahan file.');
+        }
+        $this->repo->git($dir, ['add', '--', $path]);
         return 'Edit applied.';
     }
 

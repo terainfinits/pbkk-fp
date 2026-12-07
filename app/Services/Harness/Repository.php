@@ -86,7 +86,20 @@ class Repository
             preg_match('/^(?:.*(?:old mode|new mode|file mode) (?:120000|160000)|GIT binary patch|rename from|copy from)/m', $patch)) {
             throw new RuntimeException('Gunakan unified diff file teks biasa.');
         }
-        $this->git($dir, ['apply', '--index', '--whitespace=nowarn', '-'], rtrim($patch, "\r\n")."\n");
+        $normalized = rtrim(str_replace("\r\n", "\n", $patch), "\n")."\n";
+        try {
+            $this->git($dir, ['apply', '--index', '--whitespace=nowarn', '-'], $normalized);
+        } catch (\Symfony\Component\Process\Exception\ProcessFailedException $first) {
+            try {
+                $this->git($dir, ['apply', '--index', '--recount', '--whitespace=nowarn', '-'], $normalized);
+            } catch (\Symfony\Component\Process\Exception\ProcessFailedException $second) {
+                $err = trim($second->getProcess()->getErrorOutput() ?: $first->getProcess()->getErrorOutput());
+                if (str_contains($err, 'already exists in index')) {
+                    throw new RuntimeException($err.' — File sudah ada; baca file tersebut lalu gunakan tool edit untuk mengubahnya.');
+                }
+                throw $second;
+            }
+        }
     }
 
     public function changes(string $dir): array
