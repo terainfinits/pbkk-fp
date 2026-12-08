@@ -149,9 +149,9 @@ deleteFile: (path: string) => post(scope(routes.fileDelete), { path }),
     exportChatUrl: (id: number) => scope(`${chatsEndpoint}/${id}/export`),
     deleteChatSession: (id: number) => del(scope(`${chatsEndpoint}/${id}`)),
     terminalExecute: (command: string, cwd = '') =>
-      post(routes.terminalExecute, { command, cwd }),
+      post(scope(routes.terminalExecute), { command, cwd }),
     createTerminalSession: () =>
-      post<TerminalSessionResponse>(routes.terminalSession, {}),
+      post<TerminalSessionResponse>(scope(routes.terminalSession), {}),
   };
 }
 

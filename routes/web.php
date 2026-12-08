@@ -17,7 +17,7 @@ use App\Http\Controllers\Api\AgentIde\TerminalController;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', fn() => redirect()->route(Auth::check() ? 'ide.index' : 'login'));
+Route::get('/', fn() => redirect()->route(Auth::check() ? 'projects.index' : 'login'));
 
 Route::middleware('guest')->group(function () {
     Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
@@ -28,6 +28,18 @@ Route::middleware('guest')->group(function () {
 
 Route::middleware('auth')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+
+    // Fitur: Manajemen proyek
+    // connect with ../app/Services/AgentIde/Projects.php, ../app/Http/Controllers/AuthController.php
+    Route::prefix('projects')->name('projects.')->group(function () {
+        Route::get('/', [\App\Services\AgentIde\Projects::class, 'index'])->name('index');
+        Route::post('/', [\App\Services\AgentIde\Projects::class, 'create'])->name('store');
+        Route::match(['put', 'patch'], '/{workspace}', [\App\Services\AgentIde\Projects::class, 'rename'])->name('update');
+        Route::delete('/{workspace}', [\App\Services\AgentIde\Projects::class, 'delete'])->name('destroy');
+        Route::get('/{workspace}/members', [\App\Services\AgentIde\Projects::class, 'members'])->name('members');
+        Route::post('/{workspace}/members', [\App\Services\AgentIde\Projects::class, 'share'])->name('members.store');
+        Route::delete('/{workspace}/members/{user}', [\App\Services\AgentIde\Projects::class, 'unshare'])->name('members.destroy');
+    });
 
     Route::prefix('ide')->name('ide.')->group(function () {
         Route::get('/', [AgentIdeController::class, 'index'])->name('index');

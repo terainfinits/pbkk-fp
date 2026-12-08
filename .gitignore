@@ -34,6 +34,7 @@ Homestead.json
 Homestead.yaml
 app/storage/
 folder-generated/
+project-workspaces/
 graphify-out/
 npm-debug.log
 yarn-error.log

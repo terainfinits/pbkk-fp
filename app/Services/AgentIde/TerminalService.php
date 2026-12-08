@@ -56,7 +56,8 @@ class TerminalService
 
     private function resolveWorkspacePath(): string
     {
-        $path = base_path('folder-generated');
+        // basePath() menghormati parameter ?project= dan memverifikasi akses pengguna.
+        $path = app(FileExplorerService::class)->basePath();
 
         $realPath = realpath($path);
 

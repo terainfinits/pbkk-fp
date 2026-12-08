@@ -1,21 +1,66 @@
 <?php
+// Fitur: Manajemen proyek
+// connect with ../../Http/Controllers/AgentIdeController.php, ../../Http/Controllers/AuthController.php
+// connect with ../../database/migrations/2026_12_08_000000_create_project_members_table.php, ../../database/migrations/2026_11_14_000000_create_harness_tables.php
+// connect with ../../routes/web.php, ../../resources/js/pages/Projects.vue
+// connect with ./FileExplorerService.php, ./TerminalService.php, ../Harness/Repository.php
 
 namespace App\Services\AgentIde;
 
 use App\Services\Harness\Repository;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Str;
+use Inertia\Inertia;
 
 class Projects
 {
+    private const ROLE_OWNER = 'owner';
+    private const ROLE_MEMBER = 'member';
+
     public function __construct(private Repository $repo) {}
+
+    /** Akar folder tempat proyek baru (dibuat dari UI) disimpan. */
+    public function projectsRoot(): string
+    {
+        $root = base_path('project-workspaces');
+        File::ensureDirectoryExists($root);
+
+        return $root;
+    }
 
     public function current(): ?object
     {
         $id = request()->query('project', 'ide');
         if ($id === 'ide') return null;
         abort_unless(is_string($id) && ctype_digit($id), 404);
-        $space = DB::table('workspaces')->where('user_id', request()->user()->id)->find($id);
+        $space = $this->accessibleWorkspace($id);
         abort_unless($space, 404);
+        return $space;
+    }
+
+    /** Ambil workspace hanya bila pengguna aktif pemiliknya atau anggota. */
+    public function accessibleWorkspace(int|string $id): ?object
+    {
+        $uid = request()->user()->id;
+
+        return DB::table('workspaces')
+            ->where('workspaces.id', $id)
+            ->where(function ($q) use ($uid) {
+                $q->where('workspaces.user_id', $uid)
+                    ->orWhereIn('workspaces.id',
+                        DB::table('project_members')->where('user_id', $uid)->select('workspace_id'));
+            })
+            ->first();
+    }
+
+    /** Ambil workspace milik pengguna aktif; selain pemilik dihentikan dengan 403. */
+    public function ownedWorkspace(int|string $id): object
+    {
+        abort_unless(ctype_digit((string) $id), 404);
+        $space = DB::table('workspaces')->find($id);
+        abort_unless($space, 404);
+        abort_unless($space->user_id === request()->user()->id, 403);
         return $space;
     }
 
@@ -57,16 +102,34 @@ class Projects
     public function listing(): array
     {
         $folder = base_path('folder-generated');
-        \Illuminate\Support\Facades\File::ensureDirectoryExists($folder);
-        $default = ['id'=>'ide','name'=>'Folder IDE (folder-generated)','workspace'=>null];
+        File::ensureDirectoryExists($folder);
+        $uid = request()->user()->id;
+        $default = ['id'=>'ide','name'=>'Folder IDE (folder-generated)','workspace'=>null,'role'=>self::ROLE_OWNER,'owner_name'=>null];
+        $rows = DB::table('workspaces')
+            ->join('users', 'users.id', '=', 'workspaces.user_id')
+            ->where(function ($q) use ($uid) {
+                $q->where('workspaces.user_id', $uid)
+                    ->orWhereIn('workspaces.id',
+                        DB::table('project_members')->where('user_id', $uid)->select('workspace_id'));
+            })
+            ->orderBy('workspaces.name')
+            ->get(['workspaces.id', 'workspaces.user_id', 'workspaces.name', 'workspaces.path', 'workspaces.image', 'users.name as owner_name']);
         $others = [];
-        foreach (DB::table('workspaces')->where('user_id',request()->user()->id)->orderBy('name')->get() as $space) {
+        foreach ($rows as $space) {
             $reason = $this->reason($space->path, $space->image);
             if (realpath($folder) && realpath($folder) === realpath($space->path)) {
                 $default['workspace'] = $space->id;
                 $default['reason'] = $this->reason($folder, config('services.ide_runner_image'));
             } else {
-                $others[] = ['id'=>(string)$space->id,'name'=>$space->name,'workspace'=>$space->id,'reason'=>$reason];
+                $owned = $space->user_id === $uid;
+                $others[] = [
+                    'id'=>(string)$space->id,
+                    'name'=>$space->name,
+                    'workspace'=>$space->id,
+                    'reason'=>$reason,
+                    'role'=>$owned ? self::ROLE_OWNER : self::ROLE_MEMBER,
+                    'owner_name'=>$owned ? null : $space->owner_name,
+                ];
             }
         }
         if (!array_key_exists('reason',$default)) $default['reason'] = $this->reason($folder,config('services.ide_runner_image'));
@@ -95,5 +158,149 @@ class Projects
             }
             return DB::table('workspaces')->insertGetId(['user_id'=>$owner, 'path'=>$path, 'name'=>basename($path), 'image'=>$image]);
         });
+    }
+
+    /** Halaman daftar proyek (pemilik + dibagikan). */
+    public function index()
+    {
+        return Inertia::render('Projects', [
+            'projects' => $this->listing(),
+        ]);
+    }
+
+    /** Buat proyek baru: folder di project-workspaces/ + repo Git + baris workspaces. */
+    public function create()
+    {
+        $name = trim((string) request()->input('name', ''));
+        abort_if($name === '', 422, 'Nama proyek wajib diisi.');
+        abort_if(mb_strlen($name) > 60, 422, 'Nama proyek maksimal 60 karakter.');
+
+        $slug = Str::slug($name, '-');
+        if ($slug === '') {
+            $slug = 'proyek-'.bin2hex(random_bytes(3));
+        }
+
+        $root = $this->projectsRoot();
+        $realRoot = realpath($root);
+        abort_unless($realRoot, 422, 'Lokasi proyek tidak valid.');
+
+        $path = $root.DIRECTORY_SEPARATOR.$slug;
+        for ($i = 2; file_exists($path); $i++) {
+            $path = $root.DIRECTORY_SEPARATOR.$slug.'-'.$i;
+        }
+        abort_unless(str_starts_with($path, $realRoot.DIRECTORY_SEPARATOR), 422, 'Lokasi proyek tidak valid.');
+
+        $user = request()->user();
+        $id = DB::transaction(function () use ($name, $path, $user) {
+            File::ensureDirectoryExists($path);
+            try {
+                $this->repo->git($path, ['init', '--initial-branch=main']);
+                $this->repo->git($path, ['config', 'core.autocrlf', 'false']);
+                $this->repo->git($path, ['-c', 'user.name='.$user->name, '-c', 'user.email='.$user->email, 'commit', '--allow-empty', '-m', 'Proyek awal: '.$name]);
+            } catch (\RuntimeException) {
+                // Git opsional saat membuat; reason() akan melaporkannya bila diperlukan.
+            }
+            return DB::table('workspaces')->insertGetId([
+                'user_id' => $user->id,
+                'path' => $path,
+                'name' => $name,
+                'image' => config('services.ide_runner_image') ?: 'none',
+            ]);
+        });
+
+        return response()->json(['success' => true, 'id' => (string) $id, 'name' => $name]);
+    }
+
+    /** Ubah nama proyek (nama di database saja; folder di disk tidak dipindah). */
+    public function rename()
+    {
+        $space = $this->ownedWorkspace(request()->route('workspace'));
+        $name = trim((string) request()->input('name', ''));
+        abort_if($name === '', 422, 'Nama proyek wajib diisi.');
+        abort_if(mb_strlen($name) > 60, 422, 'Nama proyek maksimal 60 karakter.');
+
+        DB::table('workspaces')->where('id', $space->id)->update(['name' => $name]);
+
+        return response()->json(['success' => true, 'name' => $name]);
+    }
+
+    /** Hapus proyek: baris database (cascade anggota) + folder bila berada di project-workspaces/. */
+    public function delete()
+    {
+        $space = $this->ownedWorkspace(request()->route('workspace'));
+        if (DB::table('agent_runs')->where('workspace_id', $space->id)->whereIn('status', ['queued', 'running'])->exists()) {
+            abort(409, 'Tugas masih berjalan. Batalkan tugasnya terlebih dahulu.');
+        }
+
+        $path = realpath($space->path);
+        DB::table('workspaces')->where('id', $space->id)->delete();
+
+        // Hanya hapus folder yang memang berada di bawah project-workspaces/
+        // (mis. folder yang didaftarkan lewat harness:register tidak disentuh).
+        $root = realpath($this->projectsRoot());
+        if ($root && $path && $path !== $root && str_starts_with($path, $root.DIRECTORY_SEPARATOR)) {
+            File::deleteDirectory($path);
+        }
+
+        return response()->json(['success' => true]);
+    }
+
+    /** Daftar anggota proyek: pemilik + anggota (semua yang punya akses boleh melihat). */
+    public function members()
+    {
+        $space = $this->accessibleWorkspace(request()->route('workspace'));
+        abort_unless($space, 404);
+
+        $rows = DB::table('project_members')
+            ->join('users', 'users.id', '=', 'project_members.user_id')
+            ->where('project_members.workspace_id', $space->id)
+            ->orderBy('users.name')
+            ->get(['users.id', 'users.name', 'users.email', 'project_members.role']);
+
+        $owner = DB::table('users')->where('id', $space->user_id)->first(['id', 'name', 'email']);
+        $list = $owner
+            ? [(object) ['id' => $owner->id, 'name' => $owner->name, 'email' => $owner->email, 'role' => self::ROLE_OWNER]]
+            : [];
+
+        return response()->json([...$list, ...$rows]);
+    }
+
+    /** Bagikan proyek ke pengguna lain berdasarkan email (hanya pemilik). */
+    public function share()
+    {
+        $space = $this->ownedWorkspace(request()->route('workspace'));
+        $email = trim((string) request()->input('email', ''));
+        abort_if($email === '', 422, 'Email wajib diisi.');
+
+        $user = DB::table('users')->where('email', $email)->first();
+        abort_if(!$user, 422, 'Pengguna dengan email tersebut tidak ditemukan.');
+        if ($user->id === $space->user_id) {
+            return response()->json(['success' => true, 'already' => 'owner']);
+        }
+        $exists = DB::table('project_members')->where('workspace_id', $space->id)->where('user_id', $user->id)->exists();
+        abort_if($exists, 422, 'Pengguna sudah menjadi anggota proyek ini.');
+
+        DB::table('project_members')->insert([
+            'workspace_id' => $space->id,
+            'user_id' => $user->id,
+            'role' => self::ROLE_MEMBER,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'member' => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email, 'role' => self::ROLE_MEMBER],
+        ]);
+    }
+
+    /** Hapus anggota dari proyek (hanya pemilik). */
+    public function unshare()
+    {
+        $space = $this->ownedWorkspace(request()->route('workspace'));
+        $userId = request()->route('user');
+        abort_unless(ctype_digit((string) $userId), 404);
+
+        DB::table('project_members')->where('workspace_id', $space->id)->where('user_id', $userId)->delete();
+
+        return response()->json(['success' => true]);
     }
 }

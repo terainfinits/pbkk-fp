@@ -1,7 +1,7 @@
 <?php
 // Fitur: Login, registrasi dan akses pengguna
 // connect with ../../../resources/js/pages/Auth/Login.vue, ../../../resources/js/pages/Auth/Register.vue, ../../../routes/web.php
-// connect with ../../Models/User.php, ./Controller.php
+// connect with ../../Models/User.php, ./Controller.php, ../../Services/AgentIde/Projects.php
 
 namespace App\Http\Controllers;
 
@@ -38,7 +38,7 @@ class AuthController extends Controller
 
         $request->session()->regenerate();
 
-        return redirect()->intended(route('ide.index'));
+        return redirect()->intended(route('projects.index'));
     }
 
     public function register(Request $request): RedirectResponse
@@ -53,7 +53,7 @@ class AuthController extends Controller
         Auth::login($user);
         $request->session()->regenerate();
 
-        return redirect()->route('ide.index');
+        return redirect()->route('projects.index');
     }
 
     public function logout(Request $request): RedirectResponse

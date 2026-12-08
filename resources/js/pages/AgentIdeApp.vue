@@ -41,8 +41,12 @@ const props = withDefaults(
 
 const routes: IdeRoutes = { ...defaultRoutes, ...props.routes };
 const storageKey = 'ide.project.' + props.owner;
+const queryProject = new URLSearchParams(
+    window.location.search,
+).get('project');
 const project = ref(
-    props.projects.find((p) => p.id === localStorage.getItem(storageKey)) ??
+    props.projects.find((p) => p.id === queryProject) ??
+        props.projects.find((p) => p.id === localStorage.getItem(storageKey)) ??
         props.projects[0],
 );
 const api = createIdeApi(routes, project.value.id);
@@ -74,6 +78,9 @@ async function switchProject(save: boolean) {
                 t.isDirty = false;
             }
         localStorage.setItem(storageKey, pending.value);
+        const url = new URL(location.href);
+        url.searchParams.set('project', pending.value);
+        window.history.replaceState(null, '', url.toString());
         location.reload();
     } catch (e) {
         state.pushToast(String(e), true);

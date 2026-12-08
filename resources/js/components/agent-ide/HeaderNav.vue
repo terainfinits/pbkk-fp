@@ -51,6 +51,11 @@ const saveActiveFile = () => {
 
       <div class="h-5 w-px bg-slate-800"></div>
 
+      <a href="/projects" title="Kembali ke daftar proyek" class="flex items-center gap-1.5 text-xs bg-slate-900/90 border border-slate-800 px-2.5 py-1 rounded-md text-slate-300 hover:bg-slate-800 transition">
+        <i class="fa-regular fa-folder text-sky-400"></i>
+        <span>Proyek</span>
+      </a>
+
       <div class="flex items-center gap-2 text-xs bg-slate-900/90 border border-slate-800 px-2.5 py-1 rounded-md text-slate-300">
         <i class="fa-regular fa-folder-open text-amber-400"></i>
         <span class="text-slate-400 font-normal">Workspace:</span>

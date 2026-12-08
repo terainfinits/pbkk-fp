@@ -1,12 +1,13 @@
 # Peta fitur PBKK-FP
 
-Aplikasi ini menyediakan ruang kerja pemrograman di browser. Setelah login, pengguna bisa membuka file, mengedit kode, meminta saran AI, meninjau perubahan, dan menjalankan kode dari halaman `/ide`. Percakapan tersimpan agar pengguna bisa melanjutkannya kemudian.
+Aplikasi ini menyediakan ruang kerja pemrograman di browser. Setelah login, pengguna masuk ke halaman `/projects` untuk memilih atau membuat proyek, lalu membuka IDE di `/ide`. Di sana pengguna bisa membuka file, mengedit kode, meminta saran AI, meninjau perubahan, dan menjalankan kode. Percakapan tersimpan agar pengguna bisa melanjutkannya kemudian.
 
 Klien lain juga bisa mengirim pertanyaan langsung ke Laravel melalui `POST /api/chat-ai` dengan token Sanctum. Endpoint ini dirancang untuk antarmuka Livewire pada pertemuan berikutnya. Antarmuka IDE yang sudah ada menggunakan Vue dan Inertia.
 
 | Fitur | File utama | Hubungan dengan fitur lain |
 |---|---|---|
-| **Login dan registrasi** | [Login.vue](resources/js/pages/Auth/Login.vue), [Register.vue](resources/js/pages/Auth/Register.vue), [AuthController.php](app/Http/Controllers/AuthController.php), [User.php](app/Models/User.php), [web.php](routes/web.php) | Login membuka akses ke `/ide`. Model User juga menjadi pemilik token API. |
+| **Login dan registrasi** | [Login.vue](resources/js/pages/Auth/Login.vue), [Register.vue](resources/js/pages/Auth/Register.vue), [AuthController.php](app/Http/Controllers/AuthController.php), [User.php](app/Models/User.php), [web.php](routes/web.php) | Login membuka akses ke `/projects`. Model User juga menjadi pemilik token API. |
+| **Manajemen proyek** | [Projects.php](app/Services/AgentIde/Projects.php), [Projects.vue](resources/js/pages/Projects.vue), [2026_12_08_000000_create_project_members_table.php](database/migrations/2026_12_08_000000_create_project_members_table.php), [web.php](routes/web.php) | Setelah login, pengguna memilih atau membuat proyek di `/projects` sebelum masuk `/ide`. Proyek baru dibuat sebagai folder di `project-workspaces/` ditambah repo Git dan baris `workspaces`. Proyek bisa diubah nama, dihapus, dan dibagikan ke pengguna lain via email. Role `owner` bisa mengedit dan mengelola anggota; `member` memiliki akses penuh ke IDE. Gate `accessibleWorkspace` di `Projects.php` melindungi semua endpoint IDE. |
 | **Halaman IDE** | [AgentIdeController.php](app/Http/Controllers/AgentIdeController.php), [AgentIdeApp.vue](resources/js/pages/AgentIdeApp.vue), [useIdeState.ts](resources/js/composables/useIdeState.ts), [useIdeApi.ts](resources/js/composables/useIdeApi.ts) | Halaman menyatukan explorer, editor, chat, dan terminal. Panel berbagi status seperti tab aktif dan memakai klien HTTP IDE. |
 | **Kelola file** | [SidebarExplorer.vue](resources/js/components/agent-ide/SidebarExplorer.vue), [TreeNode.vue](resources/js/components/agent-ide/TreeNode.vue), [FileController.php](app/Http/Controllers/Api/AgentIde/FileController.php), [FileExplorerService.php](app/Services/AgentIde/FileExplorerService.php) | Explorer menampilkan pohon file. File yang dibuka masuk ke editor. Operasi buat, unggah, ubah nama, dan hapus melewati FileController. |
 | **Edit dan tinjau perubahan** | [EditorPane.vue](resources/js/components/agent-ide/EditorPane.vue), [DiffViewer.vue](resources/js/components/agent-ide/DiffViewer.vue), [ChatPanel.vue](resources/js/components/agent-ide/ChatPanel.vue), [FileController.php](app/Http/Controllers/Api/AgentIde/FileController.php) | Editor membuka dan menyimpan isi file. Usulan kode dari chat dapat dibandingkan dengan isi lama sebelum diterapkan. |
@@ -27,6 +28,7 @@ Dari halaman `/ide`, tombol **Tugas coding** membuka [HarnessPanel.vue](resource
 
 | Mulai dari | Alur yang bisa diikuti |
 |---|---|
+| Pilih proyek | `Projects.vue` mengirim aksi buat, ubah nama, hapus, dan bagikan lewat klien HTTP ke rute `/projects` di `web.php`. Rute meneruskannya ke `Projects.php` yang menulis folder di `project-workspaces/`, baris `workspaces`, dan `project_members`. Tombol **Buka di IDE** mengarahkan ke `/ide?project={id}`, dibaca `AgentIdeApp.vue` lalu disimpan ke `localStorage`. |
 | Chat samping | `ChatPanel.vue` mengirim prompt lewat `useIdeApi.ts`. Rute web meneruskannya ke `ChatController.php`. Untuk meninjau usulan, panel mengirim event `ide:open-diff` ke `EditorPane.vue`, yang menampilkan `DiffViewer.vue`. |
 | Editor teks | `HeaderNav.vue` mengirim `ide:save-active` ke `EditorPane.vue`. Editor menyimpan tab aktif lewat klien API, rute web, `FileController.php`, dan `FileExplorerService.php`. |
 | Jalankan kode | `HeaderNav.vue` memicu `ide:run-active`. Editor mengirim `ide:kernel-run` ke `TerminalDrawer.vue`, yang meminta eksekusi lewat API kernel. Panel yang sama mengirim perintah terminal ke endpoint terminal. |
@@ -67,6 +69,14 @@ Setiap file memiliki satu kluster utama. Komentar `connect with` memakai path re
 - [database/migrations/0001_01_01_000000_create_users_table.php](database/migrations/0001_01_01_000000_create_users_table.php)
 - [tests/Feature/AuthTest.php](tests/Feature/AuthTest.php)
 - [config/auth.php](config/auth.php)
+
+### Manajemen proyek
+
+- [app/Services/AgentIde/Projects.php](app/Services/AgentIde/Projects.php)
+- [resources/js/pages/Projects.vue](resources/js/pages/Projects.vue)
+- [database/migrations/2026_12_08_000000_create_project_members_table.php](database/migrations/2026_12_08_000000_create_project_members_table.php)
+
+Kluster ini memakai tabel `workspaces` dan `project_members` sebagai sumber data proyek. File yang sudah ada di kluster lain tetapi dimodifikasi untuk dukungan proyek: `routes/web.php`, `AuthController.php`, `TerminalService.php`, `useIdeApi.ts`, `HeaderNav.vue`, dan `AgentIdeApp.vue`.
 
 ### Explorer, pembuatan dan unggah file
 
