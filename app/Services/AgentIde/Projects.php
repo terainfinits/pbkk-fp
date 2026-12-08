@@ -2,7 +2,7 @@
 // Fitur: Manajemen proyek
 // connect with ../../Http/Controllers/AgentIdeController.php, ../../Http/Controllers/AuthController.php
 // connect with ../../database/migrations/2026_12_08_000000_create_project_members_table.php, ../../database/migrations/2026_11_14_000000_create_harness_tables.php
-// connect with ../../routes/web.php, ../../resources/js/pages/Projects.vue
+// connect with ../../routes/web.php, ../../resources/js/pages/Projects.vue, ../../Http/Controllers/SiteController.php
 // connect with ./FileExplorerService.php, ./TerminalService.php, ../Harness/Repository.php
 
 namespace App\Services\AgentIde;
@@ -193,10 +193,13 @@ class Projects
         $user = request()->user();
         $id = DB::transaction(function () use ($name, $path, $user) {
             File::ensureDirectoryExists($path);
+            // Halaman awal proyek agar bisa langsung dibuka di /site/{id}/ dan diedit dari IDE.
+            File::put($path.DIRECTORY_SEPARATOR.'index.php', $this->starterIndexPhp($name));
             try {
                 $this->repo->git($path, ['init', '--initial-branch=main']);
                 $this->repo->git($path, ['config', 'core.autocrlf', 'false']);
-                $this->repo->git($path, ['-c', 'user.name='.$user->name, '-c', 'user.email='.$user->email, 'commit', '--allow-empty', '-m', 'Proyek awal: '.$name]);
+                $this->repo->git($path, ['-c', 'user.name='.$user->name, '-c', 'user.email='.$user->email, 'add', 'index.php']);
+                $this->repo->git($path, ['-c', 'user.name='.$user->name, '-c', 'user.email='.$user->email, 'commit', '-m', 'Proyek awal: '.$name]);
             } catch (\RuntimeException) {
                 // Git opsional saat membuat; reason() akan melaporkannya bila diperlukan.
             }
@@ -209,6 +212,38 @@ class Projects
         });
 
         return response()->json(['success' => true, 'id' => (string) $id, 'name' => $name]);
+    }
+
+    /** Isi index.php awal proyek: halaman sederhana yang langsung berjalan di /site/{id}/. */
+    private function starterIndexPhp(string $name): string
+    {
+        $safe = htmlspecialchars($name, ENT_QUOTES, 'UTF-8');
+        $template = <<<'PHP'
+<?php
+// Halaman awal proyek. Edit file ini dari IDE, lalu muat ulang situs untuk melihat hasilnya.
+$judul = '__JUDUL__';
+$sekarang = date('d M Y H:i');
+?>
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><?= htmlspecialchars($judul) ?></title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.6; color: #111827; }
+    code { background: #f3f4f6; padding: 0.1rem 0.35rem; border-radius: 0.25rem; }
+  </style>
+</head>
+<body>
+  <h1><?= htmlspecialchars($judul) ?></h1>
+  <p>Situs ini dikembangkan di dalam PBKK-FP. Ubah file <code>index.php</code> dari IDE, simpan, lalu muat ulang halaman ini.</p>
+  <p>Halaman terakhir dimuat: <?= htmlspecialchars($sekarang) ?></p>
+</body>
+</html>
+PHP;
+
+        return str_replace('__JUDUL__', $safe, $template);
     }
 
     /** Ubah nama proyek (nama di database saja; folder di disk tidak dipindah). */

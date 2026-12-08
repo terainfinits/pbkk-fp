@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import type { Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import { jwtVerify } from "jose";
@@ -40,6 +41,16 @@ interface TicketPayload {
     session_id: string;
     workspace_path: string;
     jti: string;
+}
+
+function resolveWorkspaceDir(input: string): string | undefined {
+    try {
+        const resolved = fs.realpathSync(input);
+
+        return fs.statSync(resolved).isDirectory() ? resolved : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 function sendJSON(ws: WebSocket, data: object): void {
@@ -152,6 +163,15 @@ export function setupWebSocket(server: Server): void {
 
                     const userId = claims.sub;
 
+                    const claimedWorkspacePath = resolveWorkspaceDir(
+                        claims.workspace_path,
+                    );
+
+                    if (!claimedWorkspacePath) {
+                        ws.close(4001, "Workspace path no longer valid");
+                        return;
+                    }
+
                     // Reuse this user's existing session, even if an older
                     // ticket contains a different session ID.
                     const existingSessionId = userSessions.get(userId);
@@ -160,8 +180,18 @@ export function setupWebSocket(server: Server): void {
                         const existingSession = sessions.get(existingSessionId);
 
                         if (existingSession) {
-                            session = existingSession;
-                            sessionId = existingSessionId;
+                            if (
+                                existingSession.workspacePath ===
+                                claimedWorkspacePath
+                            ) {
+                                session = existingSession;
+                                sessionId = existingSessionId;
+                            } else {
+                                // Workspace berubah (pengguna berpindah proyek) —
+                                // ganti kontainer agar terminal menunjuk workspace baru.
+                                await terminateTerminal(existingSession);
+                                sessions.delete(existingSessionId);
+                            }
                         } else {
                             userSessions.delete(userId);
                         }

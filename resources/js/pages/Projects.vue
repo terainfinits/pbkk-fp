@@ -1,5 +1,5 @@
 <!-- Fitur: Manajemen proyek
-connect with ../../app/Services/AgentIde/Projects.php, ../../app/Http/Controllers/AuthController.php
+connect with ../../app/Services/AgentIde/Projects.php, ../../app/Http/Controllers/AuthController.php, ../../app/Http/Controllers/SiteController.php
 connect with ../../routes/web.php, ../pages/AgentIdeApp.vue
 connect with ../components/agent-ide/HeaderNav.vue -->
 <script setup lang="ts">
@@ -160,6 +160,7 @@ async function confirmDelete() {
 }
 
 const ideUrl = (p: Project) => `/ide?project=${encodeURIComponent(p.id)}`;
+const siteUrl = (p: Project) => `/site/${encodeURIComponent(p.id)}/`;
 </script>
 
 <template>
@@ -276,6 +277,18 @@ const ideUrl = (p: Project) => `/ide?project=${encodeURIComponent(p.id)}`;
                                         ></i>
                                         Buka di IDE
                                     </a>
+                                    <a
+                                        v-if="p.id !== 'ide'"
+                                        :href="siteUrl(p)"
+                                        target="_blank"
+                                        title="Buka situs proyek di tab baru"
+                                        class="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800"
+                                    >
+                                        <i
+                                            class="fa-solid fa-globe text-emerald-400"
+                                        ></i>
+                                        Buka situs
+                                    </a>
                                     <template
                                         v-if="
                                             p.role === 'owner' &&
@@ -353,6 +366,17 @@ const ideUrl = (p: Project) => `/ide?project=${encodeURIComponent(p.id)}`;
                                             class="fa-solid fa-up-right-from-square"
                                         ></i>
                                         Buka di IDE
+                                    </a>
+                                    <a
+                                        :href="siteUrl(p)"
+                                        target="_blank"
+                                        title="Buka situs proyek di tab baru"
+                                        class="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800"
+                                    >
+                                        <i
+                                            class="fa-solid fa-globe text-emerald-400"
+                                        ></i>
+                                        Buka situs
                                     </a>
                                 </div>
                             </div>

@@ -1,6 +1,6 @@
 <?php
 // Fitur: Explorer, pembuatan dan unggah file
-// connect with ../../Http/Controllers/Api/AgentIde/FileController.php, ../../Http/Controllers/Api/AgentIde/KernelController.php, ./TerminalService.php
+// connect with ../../Http/Controllers/Api/AgentIde/FileController.php, ../../Http/Controllers/Api/AgentIde/KernelController.php, ../../Http/Controllers/SiteController.php, ./TerminalService.php
 
 namespace App\Services\AgentIde;
 
@@ -19,6 +19,38 @@ class FileExplorerService {
     ];
 
     private const MAX_TREE_DEPTH = 5;
+
+    /** MIME type untuk file statis yang boleh disajikan ke browser; null bila tidak didukung. */
+    private const MIME = [
+        'html' => 'text/html; charset=UTF-8',
+        'htm' => 'text/html; charset=UTF-8',
+        'css' => 'text/css; charset=UTF-8',
+        'js' => 'application/javascript; charset=UTF-8',
+        'mjs' => 'application/javascript; charset=UTF-8',
+        'json' => 'application/json; charset=UTF-8',
+        'svg' => 'image/svg+xml',
+        'png' => 'image/png',
+        'jpg' => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'gif' => 'image/gif',
+        'webp' => 'image/webp',
+        'ico' => 'image/x-icon',
+        'woff' => 'font/woff',
+        'woff2' => 'font/woff2',
+        'ttf' => 'font/ttf',
+        'mp3' => 'audio/mpeg',
+        'wav' => 'audio/wav',
+        'ogg' => 'audio/ogg',
+        'mp4' => 'video/mp4',
+        'webm' => 'video/webm',
+        'txt' => 'text/plain; charset=UTF-8',
+        'xml' => 'application/xml; charset=UTF-8',
+        'csv' => 'text/csv; charset=UTF-8',
+    ];
+
+    public function mimeType(string $ext): ?string {
+        return self::MIME[strtolower($ext)] ?? null;
+    }
 
     public function basePath(): string {
         $space = app(Projects::class)->current();

@@ -1,6 +1,6 @@
 <!-- Fitur: Halaman IDE dan navigasi
 connect with ../../composables/useIdeApi.ts, ../../composables/useIdeState.ts, ../../pages/AgentIdeApp.vue
-connect with ./EditorPane.vue -->
+connect with ../../app/Http/Controllers/SiteController.php, ./EditorPane.vue -->
 <script setup lang="ts">
 import { computed, inject } from 'vue';
 import type { IdeApi } from '@/composables/useIdeApi';
@@ -31,6 +31,15 @@ const runActiveFile = () => {
 const saveActiveFile = () => {
   window.dispatchEvent(new CustomEvent('ide:save-active'));
 };
+
+// Proyek aktif diambil dari query ?project= (halaman di-reload saat berpindah proyek).
+const activeProjectId = (() => {
+  if (typeof window === 'undefined') return null;
+  const id = new URLSearchParams(window.location.search).get('project');
+  return id && /^\d+$/.test(id) ? id : null;
+})();
+
+const siteUrl = activeProjectId ? `/site/${activeProjectId}/` : null;
 </script>
 
 <template>
@@ -54,6 +63,11 @@ const saveActiveFile = () => {
       <a href="/projects" title="Kembali ke daftar proyek" class="flex items-center gap-1.5 text-xs bg-slate-900/90 border border-slate-800 px-2.5 py-1 rounded-md text-slate-300 hover:bg-slate-800 transition">
         <i class="fa-regular fa-folder text-sky-400"></i>
         <span>Proyek</span>
+      </a>
+
+      <a v-if="siteUrl" :href="siteUrl" target="_blank" title="Buka situs proyek di tab baru" class="flex items-center gap-1.5 text-xs bg-slate-900/90 border border-slate-800 px-2.5 py-1 rounded-md text-slate-300 hover:bg-slate-800 transition">
+        <i class="fa-solid fa-globe text-emerald-400"></i>
+        <span>Situs</span>
       </a>
 
       <div class="flex items-center gap-2 text-xs bg-slate-900/90 border border-slate-800 px-2.5 py-1 rounded-md text-slate-300">
