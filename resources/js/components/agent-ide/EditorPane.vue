@@ -3,7 +3,18 @@ connect with ../../composables/useIdeApi.ts, ../../composables/useIdeState.ts, .
 connect with ./ChatPanel.vue, ./DiffViewer.vue, ./HeaderNav.vue
 connect with ./SidebarExplorer.vue, ./TerminalDrawer.vue -->
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { computed, inject, nextTick, onMounted, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+import { applyHunkDecisions, computeDiffSegments, type DiffSegment, type HunkDecision } from '@/lib/hunkDiff';
+import TerminalDrawer from './TerminalDrawer.vue';
+import DiffViewer from './DiffViewer.vue';
+import type { IdeApi } from '@/composables/useIdeApi';
+import type { useIdeState, OpenTab } from '@/composables/useIdeState';
+
+const { api, state, projectId } = inject<{
+  api: IdeApi;
+  state: ReturnType<typeof useIdeState>;
+  projectId?: { value: string };
+}>('ide')!;
 // Import monaco-editor lazily only in browser to avoid SSR "define is not defined" error
 let monaco: typeof import('monaco-editor') | undefined;
 const isBrowser = typeof window !== 'undefined';
@@ -17,13 +28,115 @@ async function loadMonaco() {
 }
 
 const CodeEditorComponent = shallowRef<any>(null);
+const DiffEditorInlineComponent = shallowRef<any>(null);
+const proposalViewMode = ref<'hunks' | 'code' | 'diff'>('hunks');
+const hunkDecisionsByFile = reactive<Record<string, Record<string, HunkDecision>>>({});
+const expandedEquals = reactive<Record<string, boolean>>({});
+let lastProposalRunId: number | undefined;
 
-import TerminalDrawer from './TerminalDrawer.vue';
-import DiffViewer from './DiffViewer.vue';
-import type { IdeApi } from '@/composables/useIdeApi';
-import type { useIdeState, OpenTab } from '@/composables/useIdeState';
+watch(
+  () => state.proposal.value?.runId,
+  (nextRunId) => {
+    if (nextRunId !== lastProposalRunId) {
+      lastProposalRunId = nextRunId;
+      for (const k of Object.keys(hunkDecisionsByFile)) delete hunkDecisionsByFile[k];
+      for (const k of Object.keys(expandedEquals)) delete expandedEquals[k];
+      proposalViewMode.value = 'hunks';
+    }
+  },
+);
 
-const { api, state } = inject<{ api: IdeApi; state: ReturnType<typeof useIdeState> }>('ide')!;
+const activeSegments = computed<DiffSegment[]>(() => {
+  const p = state.proposal.value;
+  if (!p) return [];
+  return computeDiffSegments(p.before ?? '', p.code);
+});
+
+const activeHunks = computed(() =>
+  activeSegments.value.filter((s) => s.kind === 'hunk'),
+);
+
+function getHunkDecision(path: string, hunkId: string): HunkDecision {
+  return hunkDecisionsByFile[path]?.[hunkId] ?? 'pending';
+}
+
+function setHunkDecision(path: string, hunkId: string, decision: HunkDecision) {
+  if (!hunkDecisionsByFile[path]) hunkDecisionsByFile[path] = {};
+  hunkDecisionsByFile[path][hunkId] = decision;
+}
+
+function formatHunkRange(seg: DiffSegment): string {
+  if (seg.removed.length === 0) {
+    return seg.newStart === seg.newEnd ? `Baris ${seg.newStart} (baru)` : `Baris ${seg.newStart}–${seg.newEnd} (baru)`;
+  }
+  if (seg.added.length === 0) {
+    return seg.oldStart === seg.oldEnd ? `Baris ${seg.oldStart} (hapus)` : `Baris ${seg.oldStart}–${seg.oldEnd} (hapus)`;
+  }
+  const start = Math.min(seg.oldStart, seg.newStart);
+  const end = Math.max(seg.oldEnd, seg.newEnd);
+  return start === end ? `Baris ${start}` : `Baris ${start}–${end}`;
+}
+
+const totalHunkStats = computed(() => {
+  const list = state.proposals.value.length
+    ? state.proposals.value
+    : (state.proposal.value ? [state.proposal.value] : []);
+  let total = 0;
+  let accepted = 0;
+  let rejected = 0;
+  for (const item of list) {
+    const segs = computeDiffSegments(item.before ?? '', item.code);
+    for (const seg of segs) {
+      if (seg.kind !== 'hunk') continue;
+      total++;
+      const d = getHunkDecision(item.path, seg.id);
+      if (d === 'accepted') accepted++;
+      else if (d === 'rejected') rejected++;
+    }
+  }
+  return { total, accepted, rejected, pending: total - accepted - rejected };
+});
+
+function buildPartialFilesPayload(): { path: string; content: string }[] {
+  const list = state.proposals.value.length
+    ? state.proposals.value
+    : (state.proposal.value ? [state.proposal.value] : []);
+  return list.map((item) => {
+    const segs = computeDiffSegments(item.before ?? '', item.code);
+    const decisions = hunkDecisionsByFile[item.path] ?? {};
+    const trailingNewline = item.code.endsWith('\n') || (item.before ?? '').endsWith('\n');
+    const content = applyHunkDecisions(segs, decisions, trailingNewline, 'rejected');
+    return { path: item.path, content };
+  });
+}
+
+function applySelectedHunks() {
+  const proposal = state.proposal.value;
+  if (!proposal) return;
+  const stats = totalHunkStats.value;
+  if (proposal.source === 'harness') {
+    if (stats.accepted === 0 && stats.rejected > 0) {
+      window.dispatchEvent(new CustomEvent('ide:harness-decision', { detail: { action: 'reject', runId: proposal.runId } }));
+      return;
+    }
+    if (stats.rejected === 0 && stats.pending === 0) {
+      window.dispatchEvent(new CustomEvent('ide:harness-decision', { detail: { action: 'apply', runId: proposal.runId } }));
+      return;
+    }
+    const files = buildPartialFilesPayload();
+    window.dispatchEvent(new CustomEvent('ide:harness-decision', { detail: { action: 'apply', runId: proposal.runId, files } }));
+    return;
+  }
+  // Chat proposal fallback
+  const merged = applyHunkDecisions(
+    activeSegments.value,
+    hunkDecisionsByFile[proposal.path] ?? {},
+    proposal.code.endsWith('\n'),
+    'rejected',
+  );
+  proposal.code = merged;
+  void acceptProposal();
+}
 
 const cursorPos = ref('Ln 1, Col 1');
 const code = ref('');
@@ -100,6 +213,10 @@ function closeTab(path: string) {
 async function acceptProposal() {
   const proposal = state.proposal.value;
   if (!proposal) return;
+  if (proposal.source === 'harness') {
+    window.dispatchEvent(new CustomEvent('ide:harness-decision', { detail: { action: 'apply', runId: proposal.runId } }));
+    return;
+  }
   try {
     const result = await api.saveFile(proposal.path, proposal.code);
     if (!result.success) throw new Error(result.error || 'Gagal menyimpan file');
@@ -121,6 +238,21 @@ async function acceptProposal() {
   }
 }
 
+function rejectProposal() {
+  const proposal = state.proposal.value;
+  if (!proposal) return;
+  if (proposal.source === 'harness') {
+    window.dispatchEvent(new CustomEvent('ide:harness-decision', { detail: { action: 'reject', runId: proposal.runId } }));
+    return;
+  }
+  state.proposals.value = state.proposals.value.filter(p => p !== proposal);
+  state.proposal.value = state.proposals.value[0] || null;
+}
+
+function dismissProposalPreview() {
+  state.proposal.value = null;
+}
+
 async function saveCurrent() {
   const t = activeTab.value;
   if (!t) { state.pushToast('No active file to save', true); return; }
@@ -135,7 +267,29 @@ async function saveCurrent() {
   }
 }
 
+const isHtmlActive = computed(() => {
+  const ext = (activeTab.value?.extension || '').toLowerCase().replace(/^\./, '');
+  return ext === 'html' || ext === 'htm';
+});
+
 async function runActive() {
+  if (!activeTab.value && !code.value.trim()) {
+    state.pushToast('Editor is empty. Write code to execute.', true);
+    return;
+  }
+  if (isHtmlActive.value && activeTab.value) {
+    if (activeTab.value.isDirty) {
+      await saveCurrent();
+    }
+    const pid = encodeURIComponent(projectId?.value || 'ide');
+    const encodedPath = activeTab.value.path
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+    window.open(`/ide/preview/${pid}/${encodedPath}`, '_blank', 'noopener');
+    state.pushToast(`Membuka ${activeTab.value.filename} di tab baru`);
+    return;
+  }
   if (!code.value.trim()) { state.pushToast('Editor is empty. Write code to execute.', true); return; }
   window.dispatchEvent(new CustomEvent('ide:kernel-run', {
     detail: { code: code.value, language: activeTab.value?.extension || 'php', path: activeTab.value?.path || '' },
@@ -184,6 +338,7 @@ const handleOpenDiffEvent = (e: Event) => openDiff((e as CustomEvent).detail);
 onMounted(async () => {
   const mod = await import('monaco-editor-vue3');
   CodeEditorComponent.value = mod.CodeEditor;
+  DiffEditorInlineComponent.value = mod.DiffEditor;
 
   window.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); saveCurrent(); }
@@ -221,13 +376,119 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div v-if="state.proposal.value" class="px-4 py-2 flex gap-3 items-center text-xs bg-slate-800">
-      <span class="flex-1">Pratinjau · {{ state.proposal.value.path }}</span>
-      <button @click="acceptProposal">Terapkan</button>
-      <button @click="state.proposals.value = state.proposals.value.filter(p => p !== state.proposal.value); state.proposal.value = state.proposals.value[0] || null">Tolak</button>
+    <!-- Live Preview & Accept / Reject Bar (Agent Changes) -->
+    <div v-if="state.proposal.value" class="border-b border-indigo-500/30 bg-[#0f172a] px-3.5 py-2 shrink-0 space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/35 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-300 shrink-0">
+            <i v-if="state.proposal.value.runStatus === 'running' || state.proposal.value.runStatus === 'queued'" class="fa-solid fa-circle-notch fa-spin text-[10px]"></i>
+            <i v-else class="fa-solid fa-wand-magic-sparkles text-[10px]"></i>
+            <span>{{ state.proposal.value.runStatus === 'running' ? 'Live Preview' : 'Pratinjau Agent' }}</span>
+          </span>
+          <code class="truncate font-mono text-xs text-slate-100">{{ state.proposal.value.path }}</code>
+          <span
+            class="shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase"
+            :class="state.proposal.value.isNew ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'"
+          >
+            {{ state.proposal.value.isNew ? 'Baru' : 'Diubah' }}
+          </span>
+        </div>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <!-- Toggle Per Blok / Kode / Diff -->
+          <div class="inline-flex rounded-lg border border-slate-700/80 bg-slate-900 p-0.5 text-[10px]">
+            <button
+              type="button"
+              class="rounded-md px-2 py-0.5 transition"
+              :class="proposalViewMode === 'hunks' ? 'bg-indigo-600 text-white font-medium' : 'text-slate-400 hover:text-slate-200'"
+              @click="proposalViewMode = 'hunks'"
+            >
+              Per Blok ({{ activeHunks.length }})
+            </button>
+            <button
+              type="button"
+              class="rounded-md px-2 py-0.5 transition"
+              :class="proposalViewMode === 'code' ? 'bg-indigo-600 text-white font-medium' : 'text-slate-400 hover:text-slate-200'"
+              @click="proposalViewMode = 'code'"
+            >
+              Kode
+            </button>
+            <button
+              type="button"
+              class="rounded-md px-2 py-0.5 transition"
+              :class="proposalViewMode === 'diff' ? 'bg-indigo-600 text-white font-medium' : 'text-slate-400 hover:text-slate-200'"
+              @click="proposalViewMode = 'diff'"
+            >
+              Diff
+            </button>
+          </div>
+
+          <template v-if="state.proposal.value.source !== 'harness' || state.proposal.value.canAccept">
+            <button
+              v-if="totalHunkStats.accepted > 0 || totalHunkStats.rejected > 0"
+              type="button"
+              class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white shadow-sm shadow-emerald-600/25 transition hover:bg-emerald-500"
+              @click="applySelectedHunks"
+            >
+              <i class="fa-solid fa-check-double text-[10px]"></i>
+              <span>Terapkan Pilihan ({{ totalHunkStats.accepted }} terima, {{ totalHunkStats.rejected }} tolak)</span>
+            </button>
+            <button
+              v-else
+              type="button"
+              class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white shadow-sm shadow-emerald-600/25 transition hover:bg-emerald-500"
+              @click="acceptProposal"
+            >
+              <i class="fa-solid fa-check text-[10px]"></i>
+              <span>Terima Semua</span>
+            </button>
+          </template>
+          <template v-if="state.proposal.value.source !== 'harness' || state.proposal.value.canReject">
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1 text-[11px] font-medium text-rose-200 transition hover:bg-rose-900/50"
+              @click="rejectProposal"
+            >
+              <i class="fa-solid fa-xmark text-[10px]"></i>
+              <span>Tolak Semua</span>
+            </button>
+          </template>
+          <span
+            v-if="state.proposal.value.source === 'harness' && !state.proposal.value.canAccept && !state.proposal.value.canReject"
+            class="text-[11px] text-indigo-300 font-medium px-2"
+          >
+            Menunggu selesai…
+          </span>
+          <button
+            type="button"
+            title="Tutup pratinjau"
+            class="ml-0.5 rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            @click="dismissProposalPreview"
+          >
+            <i class="fa-solid fa-xmark text-xs"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Switcher multi-file jika agent mengubah >1 file -->
+      <div v-if="state.proposals.value.length > 1" class="flex items-center gap-1.5 overflow-x-auto pt-0.5">
+        <button
+          v-for="file in state.proposals.value"
+          :key="file.path"
+          type="button"
+          class="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[10px] transition shrink-0"
+          :class="state.proposal.value?.path === file.path
+            ? 'border-indigo-500/50 bg-indigo-500/20 text-indigo-200'
+            : 'border-slate-700/80 bg-slate-900/80 text-slate-400 hover:text-slate-200'"
+          @click="state.proposal.value = file"
+        >
+          <span>{{ file.path }}</span>
+          <span :class="file.isNew ? 'text-emerald-400' : 'text-amber-400'">{{ file.isNew ? '+' : 'M' }}</span>
+        </button>
+      </div>
     </div>
+
     <!-- Breadcrumbs -->
-    <div v-if="state.proposals.value.length" class="flex gap-3 px-4 overflow-auto text-xs"><button v-for="file in state.proposals.value" :key="file.path" @click="state.proposal.value = file">{{ file.path }}</button></div>
     <div v-if="!state.proposal.value" class="h-8 bg-[#0d1220] border-b border-slate-800/60 px-4 flex items-center justify-between text-xs text-slate-400 shrink-0">
       <!-- ... existing breadcrumbs code ... -->
       <div class="flex items-center gap-2">
@@ -241,7 +502,8 @@ onBeforeUnmount(() => {
         </span>
         <span class="font-mono text-slate-500">{{ cursorPos }}</span>
         <button class="px-2.5 py-0.5 rounded bg-emerald-600/30 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40 font-medium transition flex items-center gap-1 text-[11px]" @click="runActive">
-          <i class="fa-solid fa-play text-[10px]"></i> Run Code
+          <i :class="isHtmlActive ? 'fa-solid fa-arrow-up-right-from-square text-[10px]' : 'fa-solid fa-play text-[10px]'"></i>
+          <span>{{ isHtmlActive ? 'Open HTML' : 'Run Code' }}</span>
         </button>
       </div>
     </div>
@@ -249,9 +511,188 @@ onBeforeUnmount(() => {
     <!-- Editor Work Area -->
     <div class="flex-1 relative overflow-hidden flex flex-col bg-[#0c101c]">
       <div class="flex-1 relative h-full overflow-hidden">
-        <component v-if="state.proposal.value && CodeEditorComponent" :is="CodeEditorComponent"
-          :key="'proposal:' + state.proposal.value.path" :value="state.proposal.value.code"
-          :language="state.proposal.value.language" theme="vs-dark" :options="{ readOnly: true, automaticLayout: true }" class="h-full w-full" />
+        <!-- Mode Per Blok (Accept / Reject per urutan baris kode) -->
+        <div
+          v-if="state.proposal.value && proposalViewMode === 'hunks'"
+          class="h-full w-full overflow-auto bg-[#0b0f1a] font-mono text-xs leading-5 select-text"
+        >
+          <div v-if="!activeSegments.length" class="p-6 text-center text-slate-500">
+            Tidak ada perbedaan baris yang terdeteksi.
+          </div>
+          <template v-for="seg in activeSegments" :key="seg.id">
+            <!-- Baris tidak berubah (dengan lipatan otomatis bila > 10 baris) -->
+            <template v-if="seg.kind === 'equal'">
+              <template v-if="seg.lines.length <= 10 || expandedEquals[seg.id]">
+                <div
+                  v-for="(line, i) in seg.lines"
+                  :key="seg.id + '-' + i"
+                  class="flex hover:bg-slate-900/60"
+                >
+                  <span class="w-12 shrink-0 select-none border-r border-slate-800/80 pr-2 text-right text-[11px] text-slate-600">
+                    {{ seg.oldStart + i }}
+                  </span>
+                  <span class="w-5 shrink-0 select-none text-center text-slate-700">&nbsp;</span>
+                  <span class="flex-1 whitespace-pre pr-4 text-slate-400">{{ line }}</span>
+                </div>
+              </template>
+              <template v-else>
+                <div
+                  v-for="(line, i) in seg.lines.slice(0, 3)"
+                  :key="seg.id + '-head-' + i"
+                  class="flex hover:bg-slate-900/60"
+                >
+                  <span class="w-12 shrink-0 select-none border-r border-slate-800/80 pr-2 text-right text-[11px] text-slate-600">
+                    {{ seg.oldStart + i }}
+                  </span>
+                  <span class="w-5 shrink-0 select-none text-center text-slate-700">&nbsp;</span>
+                  <span class="flex-1 whitespace-pre pr-4 text-slate-400">{{ line }}</span>
+                </div>
+                <button
+                  type="button"
+                  class="flex w-full items-center justify-center gap-2 border-y border-slate-800/70 bg-slate-900/50 py-1 text-[10px] text-slate-400 transition hover:bg-slate-800/70 hover:text-indigo-300"
+                  @click="expandedEquals[seg.id] = true"
+                >
+                  <i class="fa-solid fa-ellipsis text-[9px]"></i>
+                  <span>Tampilkan {{ seg.lines.length - 6 }} baris tidak berubah (baris {{ seg.oldStart + 3 }}–{{ seg.oldEnd - 3 }})</span>
+                </button>
+                <div
+                  v-for="(line, i) in seg.lines.slice(-3)"
+                  :key="seg.id + '-tail-' + i"
+                  class="flex hover:bg-slate-900/60"
+                >
+                  <span class="w-12 shrink-0 select-none border-r border-slate-800/80 pr-2 text-right text-[11px] text-slate-600">
+                    {{ seg.oldEnd - 2 + i }}
+                  </span>
+                  <span class="w-5 shrink-0 select-none text-center text-slate-700">&nbsp;</span>
+                  <span class="flex-1 whitespace-pre pr-4 text-slate-400">{{ line }}</span>
+                </div>
+              </template>
+            </template>
+
+            <!-- Blok Perubahan (Hunk) dengan tombol Accept / Reject per blok -->
+            <div
+              v-else
+              class="my-2 mx-2 overflow-hidden rounded-lg border"
+              :class="
+                getHunkDecision(state.proposal.value.path, seg.id) === 'accepted'
+                  ? 'border-emerald-500/40 bg-emerald-950/10'
+                  : getHunkDecision(state.proposal.value.path, seg.id) === 'rejected'
+                    ? 'border-slate-700/80 bg-slate-900/40 opacity-80'
+                    : 'border-indigo-500/40 bg-[#0d1424]'
+              "
+            >
+              <!-- Header Kontrol Per Blok -->
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-[#0f172a] px-3 py-1.5 font-sans text-[11px]">
+                <div class="flex items-center gap-2">
+                  <span class="rounded bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-300">
+                    Blok #{{ seg.index }}
+                  </span>
+                  <span class="font-medium text-slate-200">{{ formatHunkRange(seg) }}</span>
+                  <span class="font-mono text-[10px]">
+                    <span v-if="seg.added.length" class="text-emerald-400">+{{ seg.added.length }}</span>
+                    <span v-if="seg.added.length && seg.removed.length" class="mx-1 text-slate-600">/</span>
+                    <span v-if="seg.removed.length" class="text-rose-400">-{{ seg.removed.length }}</span>
+                  </span>
+                </div>
+
+                <div class="flex items-center gap-1.5">
+                  <template v-if="getHunkDecision(state.proposal.value.path, seg.id) === 'pending'">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold text-white transition hover:bg-emerald-500"
+                      @click="setHunkDecision(state.proposal.value.path, seg.id, 'accepted')"
+                    >
+                      <i class="fa-solid fa-check text-[9px]"></i>
+                      <span>Terima</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-950/50 px-2.5 py-0.5 text-[11px] font-medium text-rose-200 transition hover:bg-rose-900/60"
+                      @click="setHunkDecision(state.proposal.value.path, seg.id, 'rejected')"
+                    >
+                      <i class="fa-solid fa-xmark text-[9px]"></i>
+                      <span>Tolak</span>
+                    </button>
+                  </template>
+                  <template v-else>
+                    <span
+                      class="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold"
+                      :class="
+                        getHunkDecision(state.proposal.value.path, seg.id) === 'accepted'
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : 'bg-slate-800 text-slate-400'
+                      "
+                    >
+                      <i :class="getHunkDecision(state.proposal.value.path, seg.id) === 'accepted' ? 'fa-solid fa-check' : 'fa-solid fa-ban'"></i>
+                      <span>{{ getHunkDecision(state.proposal.value.path, seg.id) === 'accepted' ? 'Diterima' : 'Ditolak (pakai asli)' }}</span>
+                    </span>
+                    <button
+                      type="button"
+                      class="rounded border border-slate-700 px-2 py-0.5 text-[10px] text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
+                      @click="setHunkDecision(state.proposal.value.path, seg.id, 'pending')"
+                    >
+                      Undo
+                    </button>
+                  </template>
+                </div>
+              </div>
+
+              <!-- Baris Dihapus (tampil saat pending atau rejected) -->
+              <template v-if="getHunkDecision(state.proposal.value.path, seg.id) !== 'accepted'">
+                <div
+                  v-for="(line, i) in seg.removed"
+                  :key="seg.id + '-del-' + i"
+                  class="flex"
+                  :class="getHunkDecision(state.proposal.value.path, seg.id) === 'rejected' ? 'bg-slate-900/30 text-slate-300' : 'diff-line-del'"
+                >
+                  <span class="w-10 shrink-0 select-none border-r border-slate-800/70 pr-2 text-right text-[11px] opacity-60">
+                    {{ seg.oldStart + i }}
+                  </span>
+                  <span class="w-5 shrink-0 select-none text-center font-bold">
+                    {{ getHunkDecision(state.proposal.value.path, seg.id) === 'rejected' ? ' ' : '-' }}
+                  </span>
+                  <span class="flex-1 whitespace-pre pr-4">{{ line }}</span>
+                </div>
+              </template>
+
+              <!-- Baris Ditambahkan (tampil saat pending atau accepted) -->
+              <template v-if="getHunkDecision(state.proposal.value.path, seg.id) !== 'rejected'">
+                <div
+                  v-for="(line, i) in seg.added"
+                  :key="seg.id + '-add-' + i"
+                  class="flex diff-line-add"
+                >
+                  <span class="w-10 shrink-0 select-none border-r border-slate-800/70 pr-2 text-right text-[11px] opacity-60">
+                    {{ seg.newStart + i }}
+                  </span>
+                  <span class="w-5 shrink-0 select-none text-center font-bold">+</span>
+                  <span class="flex-1 whitespace-pre pr-4">{{ line }}</span>
+                </div>
+              </template>
+            </div>
+          </template>
+        </div>
+        <component
+          v-else-if="state.proposal.value && proposalViewMode === 'diff' && DiffEditorInlineComponent"
+          :is="DiffEditorInlineComponent"
+          :key="'proposal-diff:' + state.proposal.value.path"
+          :original="state.proposal.value.before ?? ''"
+          :value="state.proposal.value.code"
+          :language="state.proposal.value.language"
+          theme="vs-dark"
+          :options="{ readOnly: true, renderSideBySide: true, automaticLayout: true, minimap: { enabled: false } }"
+          class="h-full w-full"
+        />
+        <component
+          v-else-if="state.proposal.value && CodeEditorComponent"
+          :is="CodeEditorComponent"
+          :key="'proposal:' + state.proposal.value.path"
+          :value="state.proposal.value.code"
+          :language="state.proposal.value.language"
+          theme="vs-dark"
+          :options="{ readOnly: true, automaticLayout: true, minimap: { enabled: false } }"
+          class="h-full w-full"
+        />
         <component
           :is="CodeEditorComponent"
           v-else-if="activeTab && CodeEditorComponent"

@@ -2,8 +2,9 @@
 connect with ../../../../app/Console/Commands/RegisterWorkspace.php, ../../../../routes/harness.php, ../../pages/AgentIdeApp.vue
 connect with ./DiffViewer.vue -->
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import DiffViewer from './DiffViewer.vue';
+import type { EditorProposal, useIdeState } from '@/composables/useIdeState';
 
 const props = defineProps<{
     hasDirty: boolean;
@@ -16,7 +17,42 @@ const props = defineProps<{
     };
 }>();
 const emit = defineEmits<{ prepared: []; applied: [paths: string[]] }>();
+const ide = inject<{ state: ReturnType<typeof useIdeState> } | undefined>('ide', undefined);
 const confirmSave = ref(false);
+const startOptions = ref<{ provider?: string; model?: string; apiKey?: string }>({});
+
+const providerDisplayNames: Record<string, string> = {
+    senopati: 'Senopati',
+    gemini: 'Google Gemini',
+    gpt: 'OpenAI',
+    claude: 'Anthropic Claude',
+    deepseek: 'DeepSeek',
+    kimi: 'Moonshot Kimi',
+    ollama_cloud: 'Ollama',
+};
+
+function inferLanguage(path: string): string {
+    const ext = path.split('.').pop()?.toLowerCase() || 'plaintext';
+    const map: Record<string, string> = {
+        js: 'javascript',
+        mjs: 'javascript',
+        ts: 'typescript',
+        tsx: 'typescript',
+        jsx: 'javascript',
+        py: 'python',
+        md: 'markdown',
+        yml: 'yaml',
+        yaml: 'yaml',
+        sh: 'shell',
+        html: 'html',
+        htm: 'html',
+        css: 'css',
+        json: 'json',
+        php: 'php',
+        vue: 'html',
+    };
+    return map[ext] || ext;
+}
 
 type Workspace = { id: number; name: string; latest: number | null };
 type RunEvent = {
@@ -46,6 +82,8 @@ type Run = {
     evidence: { summary: string; evidence: string[] } | null;
     checks: Record<string, { revision: string; exit_code: number }>;
     task: string;
+    provider?: string;
+    model?: string | null;
     patch: string | null;
     events: RunEvent[];
     changes: Change[];
@@ -56,6 +94,7 @@ type ToolMeta = {
     targetBadge: string | null;
     metaText: string | null;
     subText: string | null;
+    command: string | null;
 };
 type AgentStep = ToolMeta & {
     turn: number;
@@ -143,21 +182,25 @@ function statusBadgeClass(status: string, isEmptyReview = false): string {
 function parseFallbackLabel(text: string): ToolMeta {
     const line = text.split('\n')[0].trim();
     if (line.startsWith('Membaca ')) {
+        const target = line.slice(8).trim() || null;
         return {
             icon: 'fa-regular fa-file-lines',
             actionLabel: 'Membaca file',
-            targetBadge: line.slice(8).trim() || null,
+            targetBadge: target,
             metaText: null,
             subText: null,
+            command: target ? `read ${target}` : 'read',
         };
     }
     if (line.startsWith('Mengedit ')) {
+        const target = line.slice(9).trim() || null;
         return {
             icon: 'fa-solid fa-pen-to-square',
             actionLabel: 'Mengedit file',
-            targetBadge: line.slice(9).trim() || null,
+            targetBadge: target,
             metaText: null,
             subText: null,
+            command: target ? `edit ${target}` : 'edit',
         };
     }
     if (line.toLowerCase().includes('patch')) {
@@ -167,6 +210,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             targetBadge: null,
             metaText: null,
             subText: null,
+            command: 'git apply --index --whitespace=nowarn',
         };
     }
     if (line.toLowerCase().includes('daftar file')) {
@@ -176,6 +220,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             targetBadge: null,
             metaText: null,
             subText: null,
+            command: 'git ls-files (tool: list)',
         };
     }
     const searchMatch = line.match(/^Mencari\s+"(.+)"\s+dalam repository$/i);
@@ -186,6 +231,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             targetBadge: `"${searchMatch[1]}"`,
             metaText: null,
             subText: null,
+            command: `search "${searchMatch[1]}"`,
         };
     }
     if (line.toLowerCase().includes('mencari')) {
@@ -195,6 +241,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             targetBadge: null,
             metaText: null,
             subText: null,
+            command: 'search',
         };
     }
     if (
@@ -207,6 +254,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             targetBadge: null,
             metaText: null,
             subText: null,
+            command: 'docker run --rm <runner-image> (tool: test)',
         };
     }
     if (line.toLowerCase().includes('rencana')) {
@@ -216,6 +264,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             targetBadge: null,
             metaText: null,
             subText: null,
+            command: 'plan',
         };
     }
     if (line.toLowerCase().includes('klarifikasi')) {
@@ -225,6 +274,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             targetBadge: null,
             metaText: null,
             subText: null,
+            command: 'ask',
         };
     }
     if (
@@ -237,6 +287,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             targetBadge: null,
             metaText: null,
             subText: null,
+            command: 'finish',
         };
     }
     return {
@@ -245,6 +296,7 @@ function parseFallbackLabel(text: string): ToolMeta {
         targetBadge: null,
         metaText: null,
         subText: null,
+        command: line.slice(0, 120) || null,
     };
 }
 
@@ -264,6 +316,7 @@ function describeToolCall(
                 requestedMsg && requestedMsg !== startedMsg
                     ? requestedMsg
                     : null,
+            command: 'docker run --rm <runner-image> (baseline test)',
         };
     }
     if (replyRaw) {
@@ -280,27 +333,36 @@ function describeToolCall(
             switch (tool) {
                 case 'read': {
                     const start =
-                        typeof parsed.start === 'number' ? parsed.start : null;
+                        typeof parsed.start === 'number' ? parsed.start : 1;
                     const count =
-                        typeof parsed.count === 'number' ? parsed.count : 100;
+                        typeof parsed.count === 'number' ? parsed.count : 250;
                     const range =
-                        start != null ? `L${start}–${start + count - 1}` : null;
+                        typeof parsed.start === 'number'
+                            ? `L${start}–${start + count - 1}`
+                            : null;
                     return {
                         icon: 'fa-regular fa-file-lines',
                         actionLabel: 'Membaca file',
                         targetBadge: path,
                         metaText: range,
                         subText: progress,
+                        command: `read ${path ?? ''} --start ${start} --count ${count}`.trim(),
                     };
                 }
-                case 'edit':
+                case 'edit': {
+                    const isCreateOrOverwrite =
+                        typeof parsed.old !== 'string' || parsed.old === '';
                     return {
                         icon: 'fa-solid fa-pen-to-square',
-                        actionLabel: 'Mengedit file',
+                        actionLabel: isCreateOrOverwrite
+                            ? 'Menulis file'
+                            : 'Mengedit file',
                         targetBadge: path,
                         metaText: null,
                         subText: progress,
+                        command: `edit ${path ?? ''} ${isCreateOrOverwrite ? '--mode write' : '--mode replace'}`.trim(),
                     };
+                }
                 case 'patch':
                     return {
                         icon: 'fa-solid fa-file-pen',
@@ -308,6 +370,7 @@ function describeToolCall(
                         targetBadge: null,
                         metaText: null,
                         subText: progress,
+                        command: 'git apply --index --whitespace=nowarn (tool: patch)',
                     };
                 case 'list':
                     return {
@@ -316,24 +379,31 @@ function describeToolCall(
                         targetBadge: null,
                         metaText: null,
                         subText: progress,
+                        command: 'git ls-files (tool: list)',
                     };
                 case 'search': {
-                    const query =
-                        typeof parsed.text === 'string' &&
-                        parsed.text.trim() !== ''
-                            ? `"${parsed.text.trim().slice(0, 36)}"`
-                            : null;
+                    const rawQuery =
+                        typeof parsed.text === 'string'
+                            ? parsed.text.trim()
+                            : '';
+                    const query = rawQuery
+                        ? `"${rawQuery.slice(0, 36)}"`
+                        : null;
                     return {
                         icon: 'fa-solid fa-magnifying-glass',
                         actionLabel: 'Mencari di repositori',
                         targetBadge: query,
                         metaText: null,
                         subText: progress,
+                        command: `search "${rawQuery}"`,
                     };
                 }
                 case 'plan': {
-                    const fileCount = Array.isArray(parsed.files)
-                        ? `${parsed.files.length} file`
+                    const filesList = Array.isArray(parsed.files)
+                        ? parsed.files.filter((f): f is string => typeof f === 'string')
+                        : [];
+                    const fileCount = filesList.length
+                        ? `${filesList.length} file`
                         : null;
                     return {
                         icon: 'fa-solid fa-list-check',
@@ -341,6 +411,9 @@ function describeToolCall(
                         targetBadge: fileCount,
                         metaText: null,
                         subText: progress,
+                        command: filesList.length
+                            ? `plan --files ${filesList.join(', ')}`
+                            : 'plan',
                     };
                 }
                 case 'test':
@@ -351,15 +424,22 @@ function describeToolCall(
                         targetBadge: null,
                         metaText: null,
                         subText: progress,
+                        command: 'docker run --rm <runner-image> (tool: test)',
                     };
-                case 'ask':
+                case 'ask': {
+                    const q =
+                        typeof parsed.question === 'string'
+                            ? parsed.question.slice(0, 80)
+                            : '';
                     return {
                         icon: 'fa-regular fa-circle-question',
                         actionLabel: 'Meminta klarifikasi pengguna',
                         targetBadge: null,
                         metaText: null,
                         subText: progress,
+                        command: q ? `ask "${q}"` : 'ask',
                     };
+                }
                 case 'finish':
                     return {
                         icon: 'fa-solid fa-flag-checkered',
@@ -367,6 +447,7 @@ function describeToolCall(
                         targetBadge: null,
                         metaText: null,
                         subText: progress,
+                        command: 'finish',
                     };
             }
         } catch {
@@ -393,6 +474,7 @@ function describeToolCall(
         targetBadge: null,
         metaText: null,
         subText: null,
+        command: null,
     };
 }
 
@@ -468,6 +550,7 @@ const steps = computed<AgentStep[]>(() => {
                 targetBadge: null,
                 metaText: null,
                 subText: retryEv?.message ?? null,
+                command: null,
                 deferredNote: null,
                 output: null,
                 startedAtMs,
@@ -477,14 +560,19 @@ const steps = computed<AgentStep[]>(() => {
 
         // Provider transport failure
         if (providerFailedEv && !replyEv) {
+            const providerTitle =
+                providerDisplayNames[current.provider ?? 'senopati'] ??
+                current.provider ??
+                'provider AI';
             return {
                 turn,
                 state: 'error',
                 icon: 'fa-solid fa-plug-circle-xmark',
-                actionLabel: 'Gagal menghubungi Senopati',
+                actionLabel: `Gagal menghubungi ${providerTitle}`,
                 targetBadge: null,
                 metaText: null,
                 subText: null,
+                command: null,
                 deferredNote: null,
                 output: providerFailedEv.message,
                 startedAtMs,
@@ -548,7 +636,7 @@ function isStepOpen(step: AgentStep): boolean {
 }
 
 function toggleStep(step: AgentStep) {
-    if (!step.output && !step.subText) return;
+    if (!step.command && !step.output && !step.subText) return;
     expandedSteps.value[step.turn] = !isStepOpen(step);
 }
 
@@ -610,6 +698,116 @@ function report(e: unknown) {
     error.value = e instanceof Error ? e.message : String(e);
 }
 
+let lastPreviewSignature = '';
+
+function clearHarnessPreview() {
+    if (!ide) return;
+    if (ide.state.proposal.value?.source === 'harness') {
+        ide.state.proposal.value = null;
+    }
+    if (ide.state.proposals.value.some((p) => p.source === 'harness')) {
+        ide.state.proposals.value = ide.state.proposals.value.filter(
+            (p) => p.source !== 'harness',
+        );
+    }
+    lastPreviewSignature = '';
+}
+
+function openChangeInEditor(change: Change) {
+    if (!ide || !run.value) {
+        inspecting.value = change;
+        return;
+    }
+    const existing = ide.state.proposals.value.find(
+        (p) => p.source === 'harness' && p.path === change.path,
+    );
+    if (existing) {
+        ide.state.proposal.value = existing;
+    } else {
+        const canAccept =
+            run.value.status === 'verified' ||
+            (run.value.status === 'review' && !!run.value.patch);
+        const canReject =
+            ['verified', 'review', 'conflict'].includes(run.value.status) &&
+            !!run.value.patch;
+        ide.state.proposal.value = {
+            path: change.path,
+            code: change.after ?? '',
+            before: change.before ?? '',
+            isNew: change.before === null || change.before === '',
+            language: inferLanguage(change.path),
+            source: 'harness',
+            runId: run.value.id,
+            runStatus: run.value.status,
+            canAccept,
+            canReject,
+        };
+    }
+}
+
+function syncLivePreview(current: Run | undefined) {
+    if (!ide) return;
+    if (
+        !current ||
+        !['running', 'verified', 'review', 'conflict'].includes(
+            current.status,
+        ) ||
+        !current.changes.length
+    ) {
+        clearHarnessPreview();
+        return;
+    }
+    const canAccept =
+        current.status === 'verified' ||
+        (current.status === 'review' && !!current.patch);
+    const canReject =
+        ['verified', 'review', 'conflict'].includes(current.status) &&
+        !!current.patch;
+    const items: EditorProposal[] = current.changes.map((c) => ({
+        path: c.path,
+        code: c.after ?? '',
+        before: c.before ?? '',
+        isNew: c.before === null || c.before === '',
+        language: inferLanguage(c.path),
+        source: 'harness',
+        runId: current.id,
+        runStatus: current.status,
+        canAccept,
+        canReject,
+    }));
+    const sig = JSON.stringify([
+        current.id,
+        current.status,
+        items.map((i) => [i.path, i.code.length]),
+    ]);
+    ide.state.proposals.value = items;
+    if (sig !== lastPreviewSignature) {
+        lastPreviewSignature = sig;
+        const activePath = ide.state.proposal.value?.path;
+        const matched = items.find((i) => i.path === activePath);
+        ide.state.proposal.value = matched ?? items[items.length - 1];
+    } else if (ide.state.proposal.value?.source === 'harness') {
+        const matched = items.find(
+            (i) => i.path === ide.state.proposal.value?.path,
+        );
+        if (matched) ide.state.proposal.value = matched;
+    }
+}
+
+function handleEditorDecision(event: Event) {
+    const detail = (
+        event as CustomEvent<{
+            action: 'apply' | 'reject';
+            runId?: number;
+            files?: { path: string; content: string }[];
+        }>
+    ).detail;
+    if (!detail || !run.value) return;
+    if (detail.runId && detail.runId !== run.value.id) return;
+    if (busy.value) return;
+    void act(detail.action, detail.files ? { files: detail.files } : undefined);
+}
+
 async function load(id: number, version: number) {
     clearTimeout(timer);
     const previous = run.value?.events ?? [];
@@ -622,7 +820,9 @@ async function load(id: number, version: number) {
         if (data.status !== run.value?.status && selected.value)
             void fetchHistory(selected.value).catch(report);
         run.value = { ...data, events: [...previous, ...data.events] };
+        syncLivePreview(run.value);
         if (data.status === 'applied' && previousStatus !== 'applied') {
+            clearHarnessPreview();
             emit(
                 'applied',
                 data.changes.map((c) => c.path),
@@ -653,6 +853,7 @@ watch(selected, (id) => {
 });
 
 onMounted(async () => {
+    window.addEventListener('ide:harness-decision', handleEditorDecision);
     try {
         workspaces.value = await request('workspaces');
         selected.value = props.project.workspace ?? undefined;
@@ -662,12 +863,13 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+    window.removeEventListener('ide:harness-decision', handleEditorDecision);
     clearInterval(ticker);
     generation++;
     clearTimeout(timer);
 });
 
-async function act(action: string) {
+async function act(action: string, payload?: Record<string, unknown>) {
     busy.value = true;
     error.value = '';
     let version = ++generation;
@@ -687,7 +889,12 @@ async function act(action: string) {
                 props.project.id === 'ide'
                     ? 'folder/runs'
                     : 'workspaces/' + selected.value + '/runs';
-            const started = await request(path, { task: task.value });
+            const started = await request(path, {
+                task: task.value,
+                provider: startOptions.value.provider || 'senopati',
+                model: startOptions.value.model || undefined,
+                api_key: startOptions.value.apiKey || undefined,
+            });
             id = started.id;
             if (selected.value !== started.workspace) {
                 selected.value = started.workspace;
@@ -705,7 +912,9 @@ async function act(action: string) {
         } else {
             await request(
                 'runs/' + id + '/' + action,
-                action === 'answer' ? { answer: answer.value } : {},
+                action === 'answer'
+                    ? { answer: answer.value }
+                    : (payload ?? {}),
             );
             answer.value = '';
         }
@@ -735,9 +944,13 @@ const blockedReason = computed(() => {
 
 const blocked = computed(() => !!blockedReason.value);
 
-async function start(text: string) {
+async function start(
+    text: string,
+    options?: { provider?: string; model?: string; apiKey?: string },
+) {
     if (blocked.value) return false;
     task.value = text;
+    startOptions.value = options ?? {};
     await act('start');
     return !error.value && !confirmSave.value;
 }
@@ -904,8 +1117,15 @@ defineExpose({ blocked, blockedReason, start });
                                 aria-hidden="true"
                             ></i>
                         </span>
-                        <span class="text-xs font-semibold text-slate-200"
-                            >Senopati</span
+                        <span class="text-xs font-semibold text-slate-200">{{
+                            providerDisplayNames[run.provider ?? 'senopati'] ??
+                            run.provider ??
+                            'Senopati'
+                        }}</span>
+                        <span
+                            v-if="run.model"
+                            class="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[9px] text-slate-400"
+                            >{{ run.model }}</span
                         >
                     </div>
                     <span
@@ -1025,7 +1245,7 @@ defineExpose({ blocked, blockedReason, start });
                             type="button"
                             class="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11px]"
                             :class="
-                                step.output || step.subText
+                                step.command || step.output || step.subText
                                     ? 'cursor-pointer'
                                     : 'cursor-default'
                             "
@@ -1104,7 +1324,9 @@ defineExpose({ blocked, blockedReason, start });
                             </span>
 
                             <i
-                                v-if="step.output || step.subText"
+                                v-if="
+                                    step.command || step.output || step.subText
+                                "
                                 class="fa-solid fa-chevron-right text-[9px] text-slate-500 transition-transform"
                                 :class="{ 'rotate-90': isStepOpen(step) }"
                             ></i>
@@ -1119,17 +1341,29 @@ defineExpose({ blocked, blockedReason, start });
                             >{{ step.deferredNote }}
                         </div>
 
-                        <!-- Panel detail output tool (expandable) -->
+                        <!-- Panel detail command & output tool (expandable) -->
                         <div
                             v-if="
                                 isStepOpen(step) &&
-                                (step.subText || step.output)
+                                (step.command || step.subText || step.output)
                             "
-                            class="border-t border-slate-800/70 bg-[#070b14] px-2.5 py-2 text-[11px]"
+                            class="space-y-1.5 border-t border-slate-800/70 bg-[#070b14] px-2.5 py-2 text-[11px]"
                         >
+                            <div
+                                v-if="step.command"
+                                class="flex items-start gap-1.5 rounded border border-indigo-500/25 bg-[#0a1020] px-2 py-1 font-mono text-[10px] text-indigo-200"
+                            >
+                                <span class="select-none text-indigo-400"
+                                    >$</span
+                                >
+                                <span
+                                    class="min-w-0 flex-1 break-words whitespace-pre-wrap"
+                                    >{{ step.command }}</span
+                                >
+                            </div>
                             <p
                                 v-if="step.subText"
-                                class="mb-1 text-[10px] text-slate-400"
+                                class="text-[10px] text-slate-400"
                             >
                                 {{ step.subText }}
                             </p>
@@ -1145,7 +1379,8 @@ defineExpose({ blocked, blockedReason, start });
                 <p
                     v-if="
                         fatalRunError &&
-                        ['failed', 'conflict'].includes(run.status)
+                        ['failed', 'conflict'].includes(run.status) &&
+                        steps[steps.length - 1]?.output !== fatalRunError
                     "
                     role="alert"
                     class="rounded-lg border border-rose-500/35 bg-rose-950/30 px-2.5 py-2 font-mono text-[10px] text-rose-200"
@@ -1303,7 +1538,7 @@ defineExpose({ blocked, blockedReason, start });
                         v-model="answer"
                         rows="2"
                         aria-label="Jawaban klarifikasi"
-                        placeholder="Ketik jawaban atau detail tambahan untuk Senopati…"
+                        placeholder="Ketik jawaban atau detail tambahan untuk agent…"
                         class="block w-full resize-y rounded-lg border border-slate-700 bg-slate-950/90 px-2.5 py-2 text-xs text-slate-200 outline-none placeholder:text-slate-500 focus:border-amber-400"
                         @keydown.ctrl.enter.prevent="
                             answer.trim() && !busy && act('answer')
@@ -1363,7 +1598,7 @@ defineExpose({ blocked, blockedReason, start });
                             :key="change.path"
                             type="button"
                             class="flex w-full items-center justify-between gap-2 rounded-md border border-slate-800/90 bg-slate-900/70 px-2.5 py-1.5 text-left transition hover:border-indigo-500/40 hover:bg-slate-800/80"
-                            @click="inspecting = change"
+                            @click="openChangeInEditor(change)"
                         >
                             <span class="flex min-w-0 items-center gap-2">
                                 <i
@@ -1557,7 +1792,7 @@ defineExpose({ blocked, blockedReason, start });
                         @click="act('reject')"
                     >
                         <i class="fa-solid fa-xmark text-[10px]"></i>
-                        <span>Tolak Perubahan</span>
+                        <span>Tolak (Reject)</span>
                     </button>
                     <button
                         v-if="
@@ -1570,7 +1805,7 @@ defineExpose({ blocked, blockedReason, start });
                         @click="act('apply')"
                     >
                         <i class="fa-solid fa-check text-[10px]"></i>
-                        <span>Terapkan Perubahan</span>
+                        <span>Terima (Accept)</span>
                     </button>
                 </div>
             </div>

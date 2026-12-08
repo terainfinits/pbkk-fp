@@ -2,6 +2,31 @@
 
 Untuk mendaftarkan repo lokal, menjalankan worker, dan mencoba alur tugas hingga review patch, lihat [panduan coding harness](docs/HARNESS.md).
 
+## Quick Start setelah Clone (GitHub)
+
+Prasyarat: **PHP 8.3+**, **Composer**, **Node.js 20+**, dan **Git** (pastikan `git` ada di `PATH`).
+
+```sh
+cp .env.example .env
+composer install
+npm install
+php artisan key:generate
+php artisan migrate
+npm run build
+```
+
+Jalankan server pengembangan (misalnya via Laravel Herd atau `php artisan serve`).
+
+### Mode Agentic Coding (Tanpa Docker vs Dengan Docker)
+- **Tanpa Docker (default siap pakai)**: `.env.example` sudah menyertakan `IDE_RUNNER_OPTIONAL=true`, sehingga setelah clone Anda dapat langsung membuka `/ide`, klik tombol **API Keys** di kanan atas untuk mengisi key (**Google Gemini**, **OpenAI**, **Anthropic Claude**, **DeepSeek**, **Kimi**, **Ollama**, atau **Senopati**), lalu mengirim prompt tanpa wajib menyalakan Docker.
+- **Dengan Verifikasi Docker (opsional)**: jika ingin menjalankan tes otomatis di container terisolasi sebelum perubahan diterapkan:
+  1. Nyalakan **Docker Desktop**.
+  2. Build image runner lokal:
+     ```sh
+     docker build -t harness-php:local docker/harness
+     ```
+  3. Ubah `IDE_RUNNER_OPTIONAL=false` pada `.env` lalu jalankan `php artisan config:clear`.
+
 ## Secure LLM Chat API Hub
 
 API khusus tugas menggunakan Sanctum Bearer token, FormRequest, API Resource,

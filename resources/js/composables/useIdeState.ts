@@ -30,6 +30,19 @@ export interface KernelsResponse {
   node?: KernelInfo;
 }
 
+export interface EditorProposal {
+  path: string;
+  code: string;
+  before?: string | null;
+  isNew?: boolean;
+  language: string;
+  source?: 'harness' | 'chat';
+  runId?: number;
+  runStatus?: string;
+  canAccept?: boolean;
+  canReject?: boolean;
+}
+
 export function useIdeState() {
   const openTabs = reactive<OpenTab[]>([]);
   const activeTabPath = ref<string | null>(null);
@@ -37,8 +50,8 @@ export function useIdeState() {
   const workspaceName = ref('PBKK-FP');
   const projectTree = ref<any[]>([]);
   const lastGeneratedCode = ref('');
-  const proposal = ref<{path: string; code: string; language: string} | null>(null);
-  const proposals = ref<{path: string; code: string; language: string}[]>([]);
+  const proposal = ref<EditorProposal | null>(null);
+  const proposals = ref<EditorProposal[]>([]);
   const lastGeneratedTarget = ref('');
   const statusMessage = ref('Project ready');
   const agentStatusLabel = ref('Agent Engine Ready');

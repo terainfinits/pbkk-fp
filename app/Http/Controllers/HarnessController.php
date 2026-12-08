@@ -9,6 +9,7 @@ use App\Jobs\RunCodingAgent;
 use App\Services\Harness\Repository;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 
 class HarnessController extends Controller
@@ -29,7 +30,20 @@ class HarnessController extends Controller
 
     public function start(Request $request, int $workspace, Repository $repo)
     {
-        $task = $request->validate(['task' => 'required|string|max:8000'])['task'];
+        $validated = $request->validate([
+            'task' => 'required|string|max:8000',
+            'provider' => 'nullable|string|in:senopati,gemini,gpt,claude,deepseek,kimi,ollama_cloud',
+            'model' => 'nullable|string|max:120',
+            'api_key' => 'nullable|string|max:500',
+        ]);
+        $task = $validated['task'];
+        $provider = $validated['provider'] ?? 'senopati';
+        $model = isset($validated['model']) && trim($validated['model']) !== '' ? trim($validated['model']) : null;
+        $apiKey = isset($validated['api_key']) && trim($validated['api_key']) !== '' ? trim($validated['api_key']) : null;
+        if (!in_array($provider, ['senopati', 'ollama_cloud'], true) && $apiKey === null) {
+            abort(422, 'Masukkan API Key untuk provider ini di menu API Keys terlebih dahulu.');
+        }
+        $encryptedKey = $apiKey !== null ? Crypt::encryptString($apiKey) : null;
         $space = DB::table('workspaces')->where('user_id', $request->user()->id)->find($workspace);
         abort_unless($space, 404);
         $reason = app(\App\Services\AgentIde\Projects::class)->reason($space->path, $space->image);
@@ -40,14 +54,24 @@ class HarnessController extends Controller
             abort(409, $e->getMessage());
         }
         try {
-            $id = DB::transaction(function () use ($workspace, $task, $base) {
+            $id = DB::transaction(function () use ($workspace, $task, $base, $provider, $model, $encryptedKey) {
                 DB::table('agent_runs')->where('workspace_id', $workspace)
                     ->where('status', 'review')->where('active', true)
                     ->where(fn ($query) => $query->whereNull('patch')->orWhere('patch', ''))
                     ->update(['active' => null]);
 
-                $id = DB::table('agent_runs')->insertGetId(['workspace_id' => $workspace, 'task' => $task,
-                    'base' => $base, 'active' => true, 'status' => 'queued', 'created_at' => now(), 'updated_at' => now()]);
+                $id = DB::table('agent_runs')->insertGetId([
+                    'workspace_id' => $workspace,
+                    'task' => $task,
+                    'provider' => $provider,
+                    'model' => $model,
+                    'api_key_encrypted' => $encryptedKey,
+                    'base' => $base,
+                    'active' => true,
+                    'status' => 'queued',
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
                 DB::table('run_events')->insert(['agent_run_id' => $id, 'kind' => 'queued', 'message' => 'Menunggu worker',
                     'time_ms' => (int) (microtime(true)*1000), 'activity' => 'queue']);
                 $this->enqueue($id);
@@ -100,7 +124,8 @@ class HarnessController extends Controller
         if (app(\App\Services\Harness\WorkerLauncher::class)->missing($row)) {
             $row->stop_reason = 'worker_launch_failed';
         }
-        return response()->json(['id' => $run, 'status' => $row->status, 'task' => $row->task, 'patch' => $row->patch,
+        return response()->json(['id' => $run, 'status' => $row->status, 'task' => $row->task,
+            'provider' => $row->provider ?? 'senopati', 'model' => $row->model ?? null, 'patch' => $row->patch,
             'plan' => json_decode($row->plan ?? 'null'), 'checks' => json_decode($row->checks ?? '{}'),
             'evidence' => json_decode($row->evidence ?? 'null'), 'revision' => $row->revision,
             'question' => $row->question, 'phase' => $row->phase, 'stop_reason' => $row->stop_reason,
@@ -145,16 +170,45 @@ class HarnessController extends Controller
             abort_unless($query->whereIn('status', $allowed)->update(['status' => 'deciding']), 409);
             if ($action === 'apply') {
                 try {
-                    if ($row->revision !== hash('sha256', (string) $row->patch)) {
-                        throw new \RuntimeException('Patch berubah.');
-                    }
-                    if ($row->base === 'folder') {
-                        app(\App\Services\Harness\FolderWorkspace::class)->apply($repo, $row);
-                    } elseif ($repo->cleanHead($row->path) !== $row->base) {
-                        throw new \RuntimeException('HEAD berubah.');
-                    }
-                    if ($row->base !== 'folder' && $row->patch) {
-                        $repo->git($row->path, ['apply', '--whitespace=nowarn', '-'], $row->patch);
+                    $partialFiles = $request->input('files');
+                    if (is_array($partialFiles)) {
+                        $allowedPaths = array_column(json_decode($row->changes ?? '[]', true) ?: [], 'path');
+                        $root = realpath($row->path);
+                        if (!$root) {
+                            throw new \RuntimeException('Workspace tidak ditemukan.');
+                        }
+                        foreach ($partialFiles as $item) {
+                            $relPath = is_array($item) ? (string) ($item['path'] ?? '') : '';
+                            $content = is_array($item) ? ($item['content'] ?? null) : null;
+                            if ($relPath === '' || !is_string($content) || !in_array($relPath, $allowedPaths, true)) {
+                                throw new \RuntimeException('Daftar perubahan parsial tidak valid.');
+                            }
+                            if (str_contains($relPath, '..') || str_starts_with($relPath, '/')) {
+                                throw new \RuntimeException('Path tidak valid.');
+                            }
+                            $target = $root.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $relPath);
+                            $parent = dirname($target);
+                            \Illuminate\Support\Facades\File::ensureDirectoryExists($parent);
+                            $realParent = realpath($parent);
+                            if (!$realParent || ($realParent !== $root && !str_starts_with($realParent, $root.DIRECTORY_SEPARATOR))) {
+                                throw new \RuntimeException('Target file di luar workspace.');
+                            }
+                            if (file_put_contents($target, $content) === false) {
+                                throw new \RuntimeException("Gagal menulis file {$relPath}.");
+                            }
+                        }
+                    } else {
+                        if ($row->revision !== hash('sha256', (string) $row->patch)) {
+                            throw new \RuntimeException('Patch berubah.');
+                        }
+                        if ($row->base === 'folder') {
+                            app(\App\Services\Harness\FolderWorkspace::class)->apply($repo, $row);
+                        } elseif ($repo->cleanHead($row->path) !== $row->base) {
+                            throw new \RuntimeException('HEAD berubah.');
+                        }
+                        if ($row->base !== 'folder' && $row->patch) {
+                            $repo->git($row->path, ['apply', '--whitespace=nowarn', '-'], $row->patch);
+                        }
                     }
                 } catch (\RuntimeException $e) {
                     DB::table('agent_runs')->where('id', $run)->update(['status' => 'conflict']);

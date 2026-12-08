@@ -50,6 +50,7 @@ function save() {
     return;
   }
   state.pushToast('API Keys saved successfully!');
+  window.dispatchEvent(new Event('ide:keys-updated'));
   emit('close');
 }
 </script>

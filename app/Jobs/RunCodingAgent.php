@@ -34,14 +34,21 @@ class RunCodingAgent implements ShouldQueue
 
     private int $turn = 0;
     private string $activity = 'run';
+    private ?string $runtimeApiKey = null;
+
+    private function redactSecrets(string $text): string
+    {
+        foreach ([config('services.senopati.api_key'), $this->runtimeApiKey] as $key) {
+            if (is_string($key) && $key !== '') {
+                $text = str_replace($key, '[redacted]', $text);
+            }
+        }
+        return (string) preg_replace('/Authorization\s*[:=][^\r\n]*/i', '[redacted]', $text);
+    }
 
     private function event(string $kind, string $message, ?int $code = null, ?int $duration = null): void
     {
-        $key = config('services.senopati.api_key');
-        if (is_string($key) && $key !== '') {
-            $message = str_replace($key, '[redacted]', $message);
-        }
-        $message = preg_replace('/Authorization\s*[:=][^\r\n]*/i', '[redacted]', $message);
+        $message = $this->redactSecrets($message);
         DB::table('run_events')->insert(['agent_run_id' => $this->runId, 'kind' => $kind,
             'time_ms' => (int) (microtime(true) * 1000), 'turn' => $this->turn, 'activity' => $this->activity,
             'duration_ms' => $duration, 'message' => mb_scrub(substr($message, 0, 14000)), 'exit_code' => $code]);
@@ -112,17 +119,22 @@ class RunCodingAgent implements ShouldQueue
             $failedTests = 0;
             $testCode = null;
             $agent = app(SenopatiAgent::class);
-            $agent->recordBodies(function (string $direction, string $body, ?int $status) {
-                $key = config('services.senopati.api_key');
-                if (is_string($key) && $key !== '') {
-                    $body = str_replace($key, '[redacted]', $body);
+            if (!empty($run->api_key_encrypted)) {
+                try {
+                    $this->runtimeApiKey = \Illuminate\Support\Facades\Crypt::decryptString($run->api_key_encrypted);
+                } catch (Throwable) {
+                    $this->runtimeApiKey = null;
                 }
+            }
+            $agent->configure($run->provider ?? 'senopati', $run->model ?? null, $this->runtimeApiKey);
+            $agent->recordBodies(function (string $direction, string $body, ?int $status) {
+                $body = $this->redactSecrets($body);
                 $body = preg_replace('/Bearer [A-Za-z0-9._~+\/=:-]+/i', 'Bearer [redacted]', $body);
                 $directory = storage_path('app/private/harness-transcripts/'.$this->runId);
                 File::ensureDirectoryExists($directory);
                 $path = $directory.'/'.$this->activity.'-'.$direction.'.txt';
                 if (File::put($path, $body) === false) throw new RuntimeException('Gagal menyimpan transkrip.');
-                $label = $direction === 'request' ? 'Request HTTP ke Senopati' : 'Response HTTP '.$status.' dari Senopati';
+                $label = $direction === 'request' ? 'Request HTTP ke model' : 'Response HTTP '.$status.' dari model';
                 $this->event('raw_'.$direction, $label);
             });
             $recorded = 0;
@@ -146,7 +158,7 @@ class RunCodingAgent implements ShouldQueue
                 // A slow or overloaded gateway should not end the run; retry while time remains.
                 for ($attempt = 1; ; $attempt++) {
                     $started = hrtime(true);
-                    $this->event('provider_wait', $attempt === 1 ? 'Menunggu respons Senopati' : "Menunggu respons Senopati (percobaan $attempt)");
+                    $this->event('provider_wait', $attempt === 1 ? 'Menunggu respons model' : "Menunggu respons model (percobaan $attempt)");
                     try {
                         $raw = $agent->next($request, max(1, min(120, $deadline - time())));
                         break;
@@ -162,7 +174,7 @@ class RunCodingAgent implements ShouldQueue
                         throw $e;
                     }
                 }
-                $this->event('provider_done', 'Respons Senopati diterima', null, (int) ((hrtime(true)-$started)/1e6));
+                $this->event('provider_done', 'Respons model diterima', null, (int) ((hrtime(true)-$started)/1e6));
                 $this->trace('trace_reply', $raw);
                 $this->activity = 'action-'.bin2hex(random_bytes(6));
                 $failure = 'worker_error';
@@ -238,8 +250,10 @@ class RunCodingAgent implements ShouldQueue
                         $inspected = true;
                     }
                     if (in_array($tool, ['patch', 'edit'], true)) {
-                        $revision = hash('sha256', $repo->patch($dir));
-                        $this->row()->update(['revision' => $revision, 'checks' => null]);
+                        $livePatch = $repo->patch($dir);
+                        $revision = hash('sha256', $livePatch);
+                        $liveChanges = json_encode($repo->changes($dir), JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+                        $this->row()->update(['revision' => $revision, 'checks' => null, 'patch' => $livePatch, 'changes' => $liveChanges]);
                         $testCode = null;
                         $result = 'Patch applied to worktree.';
                     }
@@ -361,6 +375,9 @@ class RunCodingAgent implements ShouldQueue
             $this->failed($e);
         } finally {
             $this->row()->where('status', 'cancelling')->update(['status' => 'cancelled', 'stop_reason' => 'cancelled', 'active' => null]);
+            if ($this->row()->value('status') !== 'awaiting_input') {
+                $this->row()->update(['api_key_encrypted' => null]);
+            }
             if (!$discarded) {
                 $repo->discard($space, $this->runId);
             }

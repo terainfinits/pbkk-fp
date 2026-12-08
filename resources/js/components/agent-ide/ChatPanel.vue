@@ -1,17 +1,186 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+
+export type AgentStartOptions = {
+    provider: string;
+    model: string;
+    apiKey: string;
+};
 
 const props = defineProps<{
     blockedReason: string;
-    startAgent: (text: string) => Promise<boolean>;
+    startAgent: (text: string, options: AgentStartOptions) => Promise<boolean>;
 }>();
+
+const ide = inject<{ openSettings?: () => void } | undefined>('ide', undefined);
 const prompt = ref('');
+
+type ProviderConfig = {
+    id: string;
+    label: string;
+    requiresKey: boolean;
+    models: string[];
+};
+
+const providers: ProviderConfig[] = [
+    {
+        id: 'senopati',
+        label: 'Senopati (ITS)',
+        requiresKey: false,
+        models: ['qwen3:14b', 'qwen2.5-coder:14b', 'llama3.3:70b'],
+    },
+    {
+        id: 'gemini',
+        label: 'Google Gemini',
+        requiresKey: true,
+        models: ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.5-flash'],
+    },
+    {
+        id: 'gpt',
+        label: 'OpenAI (ChatGPT)',
+        requiresKey: true,
+        models: ['gpt-4o-mini', 'gpt-4o', 'o4-mini'],
+    },
+    {
+        id: 'claude',
+        label: 'Anthropic (Claude)',
+        requiresKey: true,
+        models: [
+            'claude-sonnet-4-20250514',
+            'claude-3-7-sonnet-latest',
+            'claude-3-5-haiku-latest',
+        ],
+    },
+    {
+        id: 'deepseek',
+        label: 'DeepSeek',
+        requiresKey: true,
+        models: ['deepseek-chat', 'deepseek-reasoner'],
+    },
+    {
+        id: 'kimi',
+        label: 'Moonshot Kimi',
+        requiresKey: true,
+        models: ['moonshot-v1-8k', 'moonshot-v1-32k'],
+    },
+    {
+        id: 'ollama_cloud',
+        label: 'Ollama / Cloud',
+        requiresKey: false,
+        models: [
+            'gemma4:e4b',
+            'gemma4:12b',
+            'gemma4:31b-cloud',
+            'glm-5.3-flash:cloud',
+            'treyleo16/kimi-k3',
+            'qwen3-coder:480b-cloud',
+        ],
+    },
+];
+
+const selectedProvider = ref('senopati');
+const selectedModel = ref('qwen3:14b');
+const customModel = ref('');
+const useCustomModel = ref(false);
+const keyRevision = ref(0);
+
+const currentProviderConfig = computed(
+    () =>
+        providers.find((p) => p.id === selectedProvider.value) ?? providers[0],
+);
+
+const storedApiKey = computed(() => {
+    void keyRevision.value;
+    if (typeof localStorage === 'undefined') return '';
+    try {
+        return (
+            localStorage.getItem('agent_key_' + selectedProvider.value) || ''
+        ).trim();
+    } catch {
+        return '';
+    }
+});
+
+const missingApiKey = computed(
+    () => currentProviderConfig.value.requiresKey && !storedApiKey.value,
+);
+
+const effectiveModel = computed(() =>
+    useCustomModel.value && customModel.value.trim()
+        ? customModel.value.trim()
+        : selectedModel.value,
+);
+
+function persistSelection() {
+    try {
+        localStorage.setItem('agent_selected_provider', selectedProvider.value);
+        localStorage.setItem('agent_selected_model', effectiveModel.value);
+    } catch {
+        // ignore storage restrictions
+    }
+}
+
+watch(selectedProvider, (next) => {
+    const cfg = providers.find((p) => p.id === next) ?? providers[0];
+    if (!cfg.models.includes(selectedModel.value)) {
+        selectedModel.value = cfg.models[0];
+    }
+    useCustomModel.value = false;
+    persistSelection();
+});
+
+watch([selectedModel, customModel, useCustomModel], () => {
+    persistSelection();
+});
+
+function refreshKeys() {
+    keyRevision.value++;
+}
+
+onMounted(() => {
+    try {
+        const savedProvider = localStorage.getItem('agent_selected_provider');
+        const savedModel = localStorage.getItem('agent_selected_model');
+        if (savedProvider && providers.some((p) => p.id === savedProvider)) {
+            selectedProvider.value = savedProvider;
+        }
+        const cfg = currentProviderConfig.value;
+        const deprecatedGemini = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'];
+        const deprecatedOllama = ['qwen3:14b', 'kimi-k2:1t', 'deepseek-coder-v2'];
+        const resolvedSavedModel =
+            (selectedProvider.value === 'gemini' && savedModel && deprecatedGemini.includes(savedModel)) ||
+            (selectedProvider.value === 'ollama_cloud' && savedModel && deprecatedOllama.includes(savedModel))
+                ? cfg.models[0]
+                : savedModel;
+        if (resolvedSavedModel) {
+            if (cfg.models.includes(resolvedSavedModel)) {
+                selectedModel.value = resolvedSavedModel;
+                useCustomModel.value = false;
+            } else {
+                selectedModel.value = cfg.models[0];
+                customModel.value = resolvedSavedModel;
+                useCustomModel.value = true;
+            }
+        }
+    } catch {
+        // ignore
+    }
+    window.addEventListener('ide:keys-updated', refreshKeys);
+});
+
+onBeforeUnmount(() => {
+    window.removeEventListener('ide:keys-updated', refreshKeys);
+});
 
 async function submit() {
     const text = prompt.value;
-    if (props.blockedReason || !text.trim()) return;
-    if ((await props.startAgent(text)) && prompt.value === text)
-        prompt.value = '';
+    if (props.blockedReason || missingApiKey.value || !text.trim()) return;
+    const ok = await props.startAgent(text, {
+        provider: selectedProvider.value,
+        model: effectiveModel.value,
+        apiKey: storedApiKey.value,
+    });
+    if (ok && prompt.value === text) prompt.value = '';
 }
 </script>
 
@@ -32,20 +201,106 @@ async function submit() {
                     ></i>
                 </span>
                 <h2 class="text-xs font-semibold tracking-wide text-slate-200">
-                    Senopati Agent
+                    Coding Agent
                 </h2>
             </div>
-            <span
-                class="rounded border border-slate-700/70 bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-400"
-                >Harness</span
+            <button
+                type="button"
+                title="Atur API Keys"
+                class="inline-flex items-center gap-1 rounded border border-slate-700/70 bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 transition hover:border-indigo-500/40 hover:text-indigo-200"
+                @click="ide?.openSettings?.()"
             >
+                <i class="fa-solid fa-key text-[9px] text-amber-400"></i>
+                <span>API Keys</span>
+            </button>
         </header>
+
         <slot name="agent" />
-        <!-- Prompt input -->
+
+        <!-- Prompt input + Provider & Model Selector -->
         <form
             class="space-y-2 border-t border-slate-800 bg-[#090d16] p-2.5"
             @submit.prevent="submit"
         >
+            <!-- Selector Provider & Model -->
+            <div class="flex flex-wrap items-center gap-1.5">
+                <select
+                    v-model="selectedProvider"
+                    aria-label="Pilih provider AI"
+                    class="min-w-0 flex-1 rounded-lg border border-slate-700/90 bg-[#0e1424] px-2 py-1 text-[11px] text-slate-200 outline-none focus:border-indigo-500"
+                >
+                    <option
+                        v-for="p in providers"
+                        :key="p.id"
+                        :value="p.id"
+                    >
+                        {{ p.label }}
+                    </option>
+                </select>
+
+                <select
+                    v-if="!useCustomModel"
+                    v-model="selectedModel"
+                    aria-label="Pilih model AI"
+                    class="min-w-0 flex-1 rounded-lg border border-slate-700/90 bg-[#0e1424] px-2 py-1 font-mono text-[11px] text-indigo-200 outline-none focus:border-indigo-500"
+                >
+                    <option
+                        v-for="m in currentProviderConfig.models"
+                        :key="m"
+                        :value="m"
+                    >
+                        {{ m }}
+                    </option>
+                </select>
+                <input
+                    v-else
+                    v-model="customModel"
+                    type="text"
+                    aria-label="Nama model kustom"
+                    placeholder="Nama model…"
+                    class="min-w-0 flex-1 rounded-lg border border-indigo-500/60 bg-[#0e1424] px-2 py-1 font-mono text-[11px] text-indigo-200 outline-none"
+                />
+                <button
+                    type="button"
+                    :title="
+                        useCustomModel
+                            ? 'Gunakan daftar preset'
+                            : 'Ketik nama model kustom'
+                    "
+                    class="shrink-0 rounded-lg border border-slate-700/90 bg-[#0e1424] px-2 py-1 text-[10px] text-slate-400 transition hover:text-slate-200"
+                    @click="useCustomModel = !useCustomModel"
+                >
+                    <i
+                        :class="
+                            useCustomModel
+                                ? 'fa-solid fa-list'
+                                : 'fa-solid fa-pen'
+                        "
+                    ></i>
+                </button>
+            </div>
+
+            <!-- Peringatan API Key belum diisi untuk provider non-Senopati -->
+            <div
+                v-if="missingApiKey"
+                class="flex items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-950/30 px-2.5 py-1.5 text-[11px] text-amber-200"
+            >
+                <span class="flex items-center gap-1.5">
+                    <i class="fa-solid fa-key text-[10px] text-amber-400"></i>
+                    <span
+                        >API Key {{ currentProviderConfig.label }} belum
+                        diisi.</span
+                    >
+                </span>
+                <button
+                    type="button"
+                    class="shrink-0 rounded bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30"
+                    @click="ide?.openSettings?.()"
+                >
+                    Atur Key
+                </button>
+            </div>
+
             <p
                 v-if="blockedReason"
                 id="prompt-blocked"
@@ -78,7 +333,9 @@ async function submit() {
                     >
                     <button
                         type="submit"
-                        :disabled="!!blockedReason || !prompt.trim()"
+                        :disabled="
+                            !!blockedReason || missingApiKey || !prompt.trim()
+                        "
                         class="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1 text-[11px] font-medium text-white shadow-sm shadow-indigo-500/20 transition hover:bg-indigo-500 disabled:opacity-40 disabled:hover:bg-indigo-600"
                     >
                         <i class="fa-solid fa-arrow-up text-[10px]"></i>

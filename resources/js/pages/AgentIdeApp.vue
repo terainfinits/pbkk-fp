@@ -96,6 +96,16 @@ async function refreshFiles(paths: string[]) {
                 state.activeTabPath.value = state.openTabs[0]?.path ?? '';
         }
     }
+    if (paths.length > 0) {
+        const target = paths[0];
+        if (!state.openTabs.some((t) => t.path === target)) {
+            window.dispatchEvent(
+                new CustomEvent('ide:open-file', { detail: target }),
+            );
+        } else {
+            state.activeTabPath.value = target;
+        }
+    }
 }
 async function refreshProject() {
     const response = await fetch('/ide/api/projects', {
@@ -112,8 +122,11 @@ const state = useIdeState();
 // Modals
 const isSettingsOpen = ref(false);
 const harness = ref<InstanceType<typeof HarnessPanel>>();
-async function startAgent(text: string) {
-    return (await harness.value?.start(text)) ?? false;
+async function startAgent(
+    text: string,
+    options?: { provider?: string; model?: string; apiKey?: string },
+) {
+    return (await harness.value?.start(text, options)) ?? false;
 }
 
 const isCreateOpen = ref(false);
@@ -128,6 +141,7 @@ const openCreateModal = (type: 'file' | 'folder') => {
 provide('ide', {
     api,
     state,
+    projectId: computed(() => project.value.id),
     openCreateModal,
     openSettings: () => (isSettingsOpen.value = true),
 });

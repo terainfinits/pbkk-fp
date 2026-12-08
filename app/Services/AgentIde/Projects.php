@@ -57,6 +57,7 @@ class Projects
     public function listing(): array
     {
         $folder = base_path('folder-generated');
+        \Illuminate\Support\Facades\File::ensureDirectoryExists($folder);
         $default = ['id'=>'ide','name'=>'Folder IDE (folder-generated)','workspace'=>null];
         $others = [];
         foreach (DB::table('workspaces')->where('user_id',request()->user()->id)->orderBy('name')->get() as $space) {

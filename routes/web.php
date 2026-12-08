@@ -31,6 +31,7 @@ Route::middleware('auth')->group(function () {
 
     Route::prefix('ide')->name('ide.')->group(function () {
         Route::get('/', [AgentIdeController::class, 'index'])->name('index');
+        Route::get('/preview/{project}/{path}', [FileController::class, 'preview'])->where('path', '.*')->name('preview');
 
         Route::get('/api/projects', [\App\Services\AgentIde\Projects::class, 'listing']);
         Route::post('/prepare-project', [\App\Services\AgentIde\Projects::class, 'prepare']);

@@ -142,4 +142,45 @@ class FileController extends Controller
             'path' => $result['path'],
         ]);
     }
+
+    public function preview(Request $request, string $project, string $path)
+    {
+        $request->query->set('project', $project);
+        $fullPath = $this->files->resolveExistingPath($path);
+        abort_unless($fullPath && is_file($fullPath), 404);
+
+        $ext = strtolower(pathinfo($fullPath, PATHINFO_EXTENSION));
+        $mimeMap = [
+            'html' => 'text/html; charset=UTF-8',
+            'htm' => 'text/html; charset=UTF-8',
+            'css' => 'text/css; charset=UTF-8',
+            'js' => 'application/javascript; charset=UTF-8',
+            'mjs' => 'application/javascript; charset=UTF-8',
+            'json' => 'application/json; charset=UTF-8',
+            'svg' => 'image/svg+xml',
+            'png' => 'image/png',
+            'jpg' => 'image/jpeg',
+            'jpeg' => 'image/jpeg',
+            'gif' => 'image/gif',
+            'webp' => 'image/webp',
+            'ico' => 'image/x-icon',
+            'woff' => 'font/woff',
+            'woff2' => 'font/woff2',
+            'ttf' => 'font/ttf',
+            'mp3' => 'audio/mpeg',
+            'wav' => 'audio/wav',
+            'ogg' => 'audio/ogg',
+            'mp4' => 'video/mp4',
+            'webm' => 'video/webm',
+            'txt' => 'text/plain; charset=UTF-8',
+            'xml' => 'application/xml; charset=UTF-8',
+            'csv' => 'text/csv; charset=UTF-8',
+        ];
+        abort_unless(isset($mimeMap[$ext]), 403, 'Tipe file ini tidak didukung untuk pratinjau browser.');
+
+        return response()->file($fullPath, [
+            'Content-Type' => $mimeMap[$ext],
+            'Cache-Control' => 'no-store, no-cache, must-revalidate',
+        ]);
+    }
 }
