@@ -163,8 +163,83 @@ const editorLanguage = computed(() => {
 });
 
 const currentTheme = ref('my-custom-dark');
+const monacoEditorInstance = shallowRef<any>(null);
+const pendingReveal = ref<{ path: string; line: number; column: number } | null>(null);
 
-const handleEditorMount = async () => {
+const errorCount = computed(() =>
+  state.diagnostics.value.filter((d) => d.severity === 'error').length,
+);
+const warningCount = computed(() =>
+  state.diagnostics.value.filter((d) => d.severity === 'warning').length,
+);
+
+function syncMonacoMarkers() {
+  if (!monaco || !monacoEditorInstance.value || !activeTab.value) return;
+  const model = monacoEditorInstance.value.getModel?.();
+  if (!model) return;
+  const currentPath = activeTab.value.path;
+  const markers = state.diagnostics.value
+    .filter((d) => d.file === currentPath)
+    .map((d) => ({
+      severity:
+        d.severity === 'warning'
+          ? monaco!.MarkerSeverity.Warning
+          : monaco!.MarkerSeverity.Error,
+      startLineNumber: Math.max(1, d.line || 1),
+      startColumn: Math.max(1, d.column || 1),
+      endLineNumber: Math.max(1, d.endLine ?? d.line ?? 1),
+      endColumn: Math.max(2, d.endColumn ?? (d.column ? d.column + 1 : 120)),
+      message: `[${d.source}] ${d.message}${d.rule ? ` (${d.rule})` : ''}`,
+      source: d.source,
+    }));
+  monaco.editor.setModelMarkers(model, 'ide-linter', markers);
+}
+
+function revealInEditor(line: number, column = 1) {
+  const ed = monacoEditorInstance.value;
+  if (!ed) return;
+  const safeLine = Math.max(1, line);
+  const safeCol = Math.max(1, column);
+  ed.revealLineInCenter?.(safeLine);
+  ed.setPosition?.({ lineNumber: safeLine, column: safeCol });
+  ed.focus?.();
+}
+
+const LINTABLE_EXTS = new Set(['php', 'js', 'mjs', 'cjs', 'jsx', 'css', 'html', 'htm']);
+
+async function lintActiveFile(useEditorContent = true) {
+  const t = activeTab.value;
+  if (!t) return;
+  const ext = (t.extension || t.path.split('.').pop() || '').toLowerCase().replace(/^\./, '');
+  if (!LINTABLE_EXTS.has(ext)) {
+    state.diagnostics.value = state.diagnostics.value.filter((d) => d.file !== t.path);
+    syncMonacoMarkers();
+    return;
+  }
+  state.isLinting.value = true;
+  try {
+    const res = await api.lintFile(t.path, useEditorContent ? code.value : undefined);
+    if (res.success) {
+      const others = state.diagnostics.value.filter((d) => d.file !== t.path);
+      state.diagnostics.value = [...others, ...(res.diagnostics || [])];
+      if (res.tools) state.linterTools.value = res.tools;
+      syncMonacoMarkers();
+    }
+  } catch {
+    // ignore transient lint errors
+  } finally {
+    state.isLinting.value = false;
+  }
+}
+
+function openProblemsTab() {
+  window.dispatchEvent(new Event('ide:open-problems'));
+}
+
+const handleEditorMount = async (editorInstance?: any) => {
+  if (editorInstance) {
+    monacoEditorInstance.value = editorInstance;
+  }
   const mon = await loadMonaco();
   if (mon && isBrowser) {
     mon.editor.defineTheme('my-custom-dark', {
@@ -172,14 +247,37 @@ const handleEditorMount = async () => {
       colors: { 'editor.background': '#0b0f1a' }
     });
     mon.editor.setTheme('my-custom-dark');
+    syncMonacoMarkers();
+    if (pendingReveal.value && activeTab.value?.path === pendingReveal.value.path) {
+      revealInEditor(pendingReveal.value.line, pendingReveal.value.column);
+      pendingReveal.value = null;
+    }
   }
 };
+
+watch(
+  () => state.diagnostics.value,
+  () => {
+    syncMonacoMarkers();
+  },
+  { deep: true },
+);
 
 watch(() => state.activeTabPath.value, (newPath) => {
   isSwitchingTab.value = true;
   const t = state.openTabs.find(tab => tab.path === newPath);
   code.value = t ? t.content : '';
-  nextTick(() => { isSwitchingTab.value = false; });
+  nextTick(() => {
+    isSwitchingTab.value = false;
+    syncMonacoMarkers();
+    if (t) {
+      void lintActiveFile(true);
+      if (pendingReveal.value && pendingReveal.value.path === t.path) {
+        revealInEditor(pendingReveal.value.line, pendingReveal.value.column);
+        pendingReveal.value = null;
+      }
+    }
+  });
 }, { immediate: true });
 
 watch(() => activeTab.value?.content, (content) => {
@@ -262,6 +360,8 @@ async function saveCurrent() {
     t.isDirty = false;
     state.statusMessage.value = 'Saved at ' + new Date().toLocaleTimeString();
     state.pushToast(`File saved: ${t.path}`);
+    window.dispatchEvent(new Event('ide:git-refresh'));
+    void lintActiveFile(false);
   } else {
     state.pushToast('Save failed: ' + data.error, true);
   }
@@ -334,27 +434,44 @@ function closeDiff() {
 
 // --- Event Listeners ---
 const handleOpenDiffEvent = (e: Event) => openDiff((e as CustomEvent).detail);
+const handleLintActiveEvent = () => {
+  void lintActiveFile(true);
+};
+const handleRevealLineEvent = (e: Event) => {
+  const detail = (e as CustomEvent<{ path: string; line: number; column?: number }>).detail;
+  if (!detail?.path) return;
+  if (activeTab.value?.path === detail.path) {
+    revealInEditor(detail.line, detail.column ?? 1);
+  } else {
+    pendingReveal.value = { path: detail.path, line: detail.line, column: detail.column ?? 1 };
+    window.dispatchEvent(new CustomEvent('ide:open-file', { detail: detail.path }));
+  }
+};
+const handleKeydown = (e: KeyboardEvent) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); void saveCurrent(); }
+  else if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key === 'Enter')) { e.preventDefault(); void runActive(); }
+};
 
 onMounted(async () => {
   const mod = await import('monaco-editor-vue3');
   CodeEditorComponent.value = mod.CodeEditor;
   DiffEditorInlineComponent.value = mod.DiffEditor;
 
-  window.addEventListener('keydown', e => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); saveCurrent(); }
-    else if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key === 'Enter')) { e.preventDefault(); runActive(); }
-  });
-
+  window.addEventListener('keydown', handleKeydown);
   window.addEventListener('ide:save-active', saveCurrent);
   window.addEventListener('ide:run-active', runActive);
-
-  // Listen for diff events
   window.addEventListener('ide:open-diff', handleOpenDiffEvent);
+  window.addEventListener('ide:lint-active', handleLintActiveEvent);
+  window.addEventListener('ide:reveal-line', handleRevealLineEvent);
 });
 
 onBeforeUnmount(() => {
-  // Clean up listener to prevent memory leaks
+  window.removeEventListener('keydown', handleKeydown);
+  window.removeEventListener('ide:save-active', saveCurrent);
+  window.removeEventListener('ide:run-active', runActive);
   window.removeEventListener('ide:open-diff', handleOpenDiffEvent);
+  window.removeEventListener('ide:lint-active', handleLintActiveEvent);
+  window.removeEventListener('ide:reveal-line', handleRevealLineEvent);
 });
 </script>
 
@@ -501,10 +618,6 @@ onBeforeUnmount(() => {
           {{ (activeTab?.extension || 'txt').toUpperCase() }}
         </span>
         <span class="font-mono text-slate-500">{{ cursorPos }}</span>
-        <button class="px-2.5 py-0.5 rounded bg-emerald-600/30 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40 font-medium transition flex items-center gap-1 text-[11px]" @click="runActive">
-          <i :class="isHtmlActive ? 'fa-solid fa-arrow-up-right-from-square text-[10px]' : 'fa-solid fa-play text-[10px]'"></i>
-          <span>{{ isHtmlActive ? 'Open HTML' : 'Run Code' }}</span>
-        </button>
       </div>
     </div>
 
@@ -725,16 +838,44 @@ onBeforeUnmount(() => {
 
       <!-- Status Bar -->
       <div class="h-6 bg-[#090d16] border-t border-slate-800/80 px-3 flex items-center justify-between text-[11px] text-slate-500 shrink-0">
-        <!-- ... existing status bar code ... -->
-        <div class="flex items-center gap-3">
-          <span class="flex items-center gap-1.5 text-emerald-400">
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
+        <div class="flex items-center gap-3 min-w-0">
+          <button
+            v-if="state.gitBranch.value"
+            type="button"
+            title="Buka panel Git (Ctrl+Shift+G)"
+            class="flex items-center gap-1 text-indigo-300 hover:text-indigo-200 transition shrink-0"
+            @click="state.openSidebarTab('git')"
+          >
+            <i class="fa-solid fa-code-branch text-[10px]"></i>
+            <span class="font-mono text-[10px]">{{ state.gitBranch.value }}</span>
+            <span v-if="state.gitChangedCount.value > 0" class="text-amber-400 font-mono text-[10px]">*{{ state.gitChangedCount.value }}</span>
+          </button>
+          <span v-if="state.gitBranch.value" class="text-slate-700">|</span>
+          <button
+            type="button"
+            title="Lihat masalah linter (PHPStan, ESLint, Stylelint, HTMLHint)"
+            class="flex items-center gap-2 hover:text-slate-200 transition shrink-0"
+            @click="openProblemsTab"
+          >
+            <span class="flex items-center gap-1" :class="errorCount > 0 ? 'text-rose-400' : 'text-slate-500'">
+              <i class="fa-regular fa-circle-xmark text-[10px]"></i>
+              <span class="font-mono text-[10px]">{{ errorCount }}</span>
+            </span>
+            <span class="flex items-center gap-1" :class="warningCount > 0 ? 'text-amber-400' : 'text-slate-500'">
+              <i class="fa-solid fa-triangle-exclamation text-[10px]"></i>
+              <span class="font-mono text-[10px]">{{ warningCount }}</span>
+            </span>
+            <i v-if="state.isLinting.value" class="fa-solid fa-circle-notch fa-spin text-[9px] text-indigo-400"></i>
+          </button>
+          <span class="text-slate-700">|</span>
+          <span class="flex items-center gap-1.5 text-emerald-400 shrink-0">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
             <span>{{ state.agentStatusLabel.value }}</span>
           </span>
-          <span class="text-slate-600">|</span>
-          <span class="text-slate-400">{{ state.statusMessage.value }}</span>
+          <span class="text-slate-700 hidden md:inline">|</span>
+          <span class="text-slate-400 truncate hidden md:inline">{{ state.statusMessage.value }}</span>
         </div>
-        <div class="flex items-center gap-3 font-mono text-[10px]">
+        <div class="flex items-center gap-3 font-mono text-[10px] shrink-0">
           <span>{{ charCount }} chars</span>
           <span>UTF-8</span>
         </div>
