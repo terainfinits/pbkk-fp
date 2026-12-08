@@ -15,10 +15,72 @@ const { api, state } = inject<{ api: IdeApi; state: ReturnType<typeof useIdeStat
 const terminalContainer = ref<HTMLDivElement | null>(null);
 const outputRef = ref<HTMLDivElement | null>(null);
 
-const activeTab = ref<'shell' | 'kernel'>('shell');
+const activeTab = ref<'shell' | 'kernel' | 'problems'>('shell');
 const isMinimized = ref(false);
 const execTime = ref<number | null>(null);
 const connectionStatus = ref('Connecting');
+
+const errorCount = computed(() =>
+  state.diagnostics.value.filter((d) => d.severity === 'error').length,
+);
+const warningCount = computed(() =>
+  state.diagnostics.value.filter((d) => d.severity === 'warning').length,
+);
+const totalProblems = computed(() => state.diagnostics.value.length);
+
+async function loadLinterTools() {
+  try {
+    const res = await api.lintTools();
+    if (res.success && res.tools) {
+      state.linterTools.value = res.tools;
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function runProjectLint() {
+  state.isLinting.value = true;
+  activeTab.value = 'problems';
+  if (isMinimized.value) isMinimized.value = false;
+  try {
+    const res = await api.lintProject();
+    if (res.success) {
+      state.diagnostics.value = res.diagnostics || [];
+      if (res.tools) state.linterTools.value = res.tools;
+      const count = state.diagnostics.value.length;
+      state.pushToast(
+        count === 0
+          ? 'Lint proyek selesai: tidak ada masalah ditemukan.'
+          : `Lint proyek selesai: ditemukan ${count} masalah.`,
+        count > 0,
+      );
+    } else {
+      state.pushToast(res.error || 'Gagal menjalankan linter proyek.', true);
+    }
+  } catch (err: any) {
+    state.pushToast(err?.message || 'Gagal menjalankan linter proyek.', true);
+  } finally {
+    state.isLinting.value = false;
+  }
+}
+
+function runActiveFileLint() {
+  activeTab.value = 'problems';
+  if (isMinimized.value) isMinimized.value = false;
+  window.dispatchEvent(new Event('ide:lint-active'));
+}
+
+function jumpToDiagnostic(file: string, line: number, column: number) {
+  window.dispatchEvent(
+    new CustomEvent('ide:reveal-line', { detail: { path: file, line, column } }),
+  );
+}
+
+function handleOpenProblems() {
+  activeTab.value = 'problems';
+  if (isMinimized.value) isMinimized.value = false;
+}
 
 let term: Terminal | null = null;
 let fitAddon: FitAddon | null = null;
@@ -264,8 +326,10 @@ function handleKernelRun(event: Event) {
 function clearActive() {
   if (activeTab.value === 'shell') {
     term?.clear();
-  } else {
+  } else if (activeTab.value === 'kernel') {
     kernelLogs.value = [];
+  } else {
+    state.diagnostics.value = [];
   }
 }
 
@@ -315,6 +379,8 @@ onMounted(() => {
   }
 
   window.addEventListener('ide:kernel-run', handleKernelRun);
+  window.addEventListener('ide:open-problems', handleOpenProblems);
+  void loadLinterTools();
 });
 
 onUnmounted(() => {
@@ -322,6 +388,7 @@ onUnmounted(() => {
   isAuthenticated = false;
 
   window.removeEventListener('ide:kernel-run', handleKernelRun);
+  window.removeEventListener('ide:open-problems', handleOpenProblems);
 
   resizeObserver?.disconnect();
 
@@ -387,6 +454,24 @@ watch(activeTab, () => {
           <span>Kernel</span>
         </button>
 
+        <button
+          class="terminal-tab px-3 py-1 rounded-t flex items-center gap-1.5 transition"
+          :class="activeTab === 'problems'
+            ? 'text-slate-200 bg-[#080c14] border border-slate-700 border-b-0 -mb-px relative z-10'
+            : 'text-slate-500 hover:text-slate-300 bg-transparent border border-transparent'"
+          @click="activeTab = 'problems'"
+        >
+          <i class="fa-solid fa-shield-halved text-amber-400 text-[10px]"></i>
+          <span>Problems</span>
+          <span
+            v-if="totalProblems > 0"
+            class="px-1.5 rounded-full font-mono text-[10px] leading-4"
+            :class="errorCount > 0 ? 'bg-rose-500/25 text-rose-300' : 'bg-amber-500/25 text-amber-300'"
+          >
+            {{ totalProblems }}
+          </span>
+        </button>
+
         <span
           v-if="activeTab === 'shell'"
           class="ml-2 px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-mono"
@@ -395,10 +480,24 @@ watch(activeTab, () => {
         </span>
 
         <span
-          v-else
+          v-else-if="activeTab === 'kernel'"
           class="ml-2 px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-mono"
         >
           System Kernel Ready
+        </span>
+
+        <span
+          v-else
+          class="ml-2 px-2 py-0.5 rounded text-[10px] font-mono border"
+          :class="
+            state.isLinting.value
+              ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30'
+              : errorCount > 0
+                ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+          "
+        >
+          {{ state.isLinting.value ? 'Checking...' : `${errorCount} error, ${warningCount} warning` }}
         </span>
 
         <span v-if="execTime !== null" class="text-[10px] text-slate-500 font-mono">
@@ -464,6 +563,95 @@ watch(activeTab, () => {
         >
           {{ log.text }}
         </div>
+      </div>
+    </div>
+    <!-- Linter Problems output -->
+    <div
+      v-show="!isMinimized && activeTab === 'problems'"
+      class="flex-1 flex flex-col overflow-hidden bg-[#060910]"
+    >
+      <div class="px-3 py-1.5 border-b border-slate-800/80 bg-[#0b101d] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span
+            v-for="(tool, key) in state.linterTools.value"
+            :key="key"
+            class="px-1.5 py-0.5 rounded font-mono text-[10px] border"
+            :class="
+              tool.available
+                ? 'bg-emerald-950/50 text-emerald-300 border-emerald-500/30'
+                : 'bg-slate-900 text-slate-500 border-slate-800'
+            "
+            :title="`${tool.label} (.${tool.extensions.join(', .')})`"
+          >
+            {{ tool.label }}
+          </span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button
+            type="button"
+            :disabled="state.isLinting.value || !state.activeTabPath.value"
+            class="px-2 py-0.5 rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-medium disabled:opacity-40 transition"
+            @click="runActiveFileLint"
+          >
+            <i class="fa-solid fa-file-circle-check mr-1 text-indigo-400"></i>
+            Lint File
+          </button>
+          <button
+            type="button"
+            :disabled="state.isLinting.value"
+            class="px-2 py-0.5 rounded border border-indigo-500/40 bg-indigo-600/25 hover:bg-indigo-600/35 text-indigo-200 text-[10px] font-medium disabled:opacity-40 transition"
+            @click="runProjectLint"
+          >
+            <i class="fa-solid fa-magnifying-glass-chart mr-1"></i>
+            Lint Proyek
+          </button>
+        </div>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-2 space-y-1 font-mono text-[11px] select-text">
+        <div v-if="state.isLinting.value" class="p-3 text-slate-400 flex items-center gap-2">
+          <i class="fa-solid fa-circle-notch fa-spin text-indigo-400"></i>
+          <span>Menjalankan pemeriksaan linter...</span>
+        </div>
+
+        <div
+          v-else-if="state.diagnostics.value.length === 0"
+          class="p-3 text-emerald-400/90 flex items-center gap-2 font-sans text-xs"
+        >
+          <i class="fa-solid fa-circle-check"></i>
+          <span>Tidak ada masalah ditemukan. Simpan file atau klik <strong>Lint Proyek</strong> untuk memeriksa seluruh workspace.</span>
+        </div>
+
+        <button
+          v-for="(item, idx) in state.diagnostics.value"
+          :key="`${item.file}:${item.line}:${item.column}:${idx}`"
+          type="button"
+          class="w-full text-left flex items-start gap-2 rounded px-2 py-1.5 hover:bg-slate-800/70 transition"
+          @click="jumpToDiagnostic(item.file, item.line, item.column)"
+        >
+          <i
+            class="mt-0.5 text-[11px] shrink-0"
+            :class="
+              item.severity === 'error'
+                ? 'fa-regular fa-circle-xmark text-rose-400'
+                : 'fa-solid fa-triangle-exclamation text-amber-400'
+            "
+          ></i>
+          <div class="min-w-0 flex-1 space-y-0.5">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-slate-200 break-words">{{ item.message }}</span>
+              <span class="rounded bg-slate-800 px-1.5 py-0 text-[10px] text-indigo-300">
+                {{ item.source }}
+              </span>
+              <span v-if="item.rule" class="text-[10px] text-slate-500">
+                {{ item.rule }}
+              </span>
+            </div>
+            <div class="text-[10px] text-slate-500">
+              {{ item.file }}:{{ item.line }}:{{ item.column }}
+            </div>
+          </div>
+        </button>
       </div>
     </div>
   </div>
