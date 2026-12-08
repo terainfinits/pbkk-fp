@@ -50,7 +50,7 @@ Konfigurasi berikut ditaruh di `.env` lokal (jangan commit berkas tersebut):
 ```dotenv
 OLLAMA_BASE_URL=http://localhost:11434
 OLLAMA_MODEL=qwen3:14b
-SENOPATI_BASE_URL=https://senopati.its.ac.id
+SENOPATI_BASE_URL=https://senopati.lab-alpro.com
 SENOPATI_API_KEY=
 SENOPATI_MODEL=qwen3:14b
 CHAT_AI_SYSTEM_PROMPT="Anda adalah asisten kode ITS. Bantu menulis dan meninjau kode serta rekomendasi keamanan dalam bahasa Indonesia."
