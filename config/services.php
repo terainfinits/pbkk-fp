@@ -42,7 +42,7 @@ return [
 
     'senopati' => [
         'endpoint' => env('SENOPATI_ENDPOINT'),
-        'base_url' => env('SENOPATI_BASE_URL', 'https://senopati.its.ac.id'),
+        'base_url' => env('SENOPATI_BASE_URL', 'https://senopati.lab-alpro.com'),
         'api_key' => env('SENOPATI_API_KEY'),
     ],
 
