@@ -5,7 +5,7 @@ connect with ../components/agent-ide/HarnessPanel.vue, ../components/agent-ide/H
 connect with ../components/agent-ide/SidebarExplorer.vue, ../components/agent-ide/ToastStack.vue, ../composables/useIdeApi.ts
 connect with ../composables/useIdeState.ts -->
 <script setup lang="ts">
-import { computed, onMounted, provide, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, provide, ref } from 'vue';
 import HeaderNav from '@/components/agent-ide/HeaderNav.vue';
 import SidebarExplorer from '@/components/agent-ide/SidebarExplorer.vue';
 import EditorPane from '@/components/agent-ide/EditorPane.vue';
@@ -91,6 +91,7 @@ async function switchProject(save: boolean) {
 async function refreshFiles(paths: string[]) {
     void refreshProject().catch((e) => state.pushToast(String(e), true));
     window.dispatchEvent(new Event('ide:refresh-tree'));
+    window.dispatchEvent(new Event('ide:git-refresh'));
     for (const t of state.openTabs.filter(
         (t) => paths.includes(t.path) && !t.isDirty,
     )) {
@@ -151,13 +152,34 @@ provide('ide', {
     projectId: computed(() => project.value.id),
     openCreateModal,
     openSettings: () => (isSettingsOpen.value = true),
+    refreshProject,
 });
+
+function handleGlobalShortcut(e: KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        state.toggleExplorer();
+    } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        state.openSidebarTab('git');
+    } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        state.toggleChat();
+    }
+}
 
 onMounted(() => {
     if (typeof window !== 'undefined') {
         (window as any).IdeRoutes = routes;
+        window.addEventListener('keydown', handleGlobalShortcut);
     }
     state.statusMessage.value = 'Project ready';
+});
+
+onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+        window.removeEventListener('keydown', handleGlobalShortcut);
+    }
 });
 </script>
 
@@ -166,44 +188,65 @@ onMounted(() => {
         class="flex h-screen flex-col bg-[#090d16] text-slate-200 antialiased select-none"
     >
         <FileDropZone />
-        <HeaderNav @open-settings="isSettingsOpen = true" />
-        <header class="flex items-center justify-between px-4">
-            <label
-                >Proyek aktif
-                <select
-                    :value="project.id"
-                    @change="changeProject"
-                    class="bg-slate-800"
-                >
-                    <option
-                        v-for="p in props.projects"
-                        :key="p.id"
-                        :value="p.id"
-                    >
-                        {{ p.name }}
-                    </option>
-                </select></label
-            >
-        </header>
-        <dialog
-            :open="!!pending"
-            class="z-50 bg-slate-800 p-5 text-white"
-            aria-label="Perubahan belum disimpan"
+        <HeaderNav
+            :projects="props.projects"
+            :current-project-id="project.id"
+            @open-settings="isSettingsOpen = true"
+            @change-project="changeProject"
+        />
+
+        <!-- Unsaved changes dialog when switching projects -->
+        <div
+            v-if="pending"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
         >
-            <p>Ada perubahan yang belum disimpan.</p>
-            <button :disabled="saving" @click="switchProject(true)">
-                Simpan dan pindah
-            </button>
-            <button :disabled="saving" @click="switchProject(false)">
-                Buang dan pindah
-            </button>
-            <button :disabled="saving" @click="pending = ''">Batal</button>
-        </dialog>
+            <dialog
+                open
+                class="relative m-0 w-full max-w-sm rounded-xl border border-slate-700 bg-[#0f172a] p-5 text-slate-100 shadow-2xl space-y-4"
+                aria-label="Perubahan belum disimpan"
+            >
+                <div class="space-y-1">
+                    <h3 class="text-sm font-semibold text-white">
+                        Perubahan belum disimpan
+                    </h3>
+                    <p class="text-xs text-slate-400">
+                        Beberapa file masih memiliki perubahan yang belum disimpan sebelum berpindah proyek.
+                    </p>
+                </div>
+                <div class="flex flex-wrap justify-end gap-2 pt-1">
+                    <button
+                        type="button"
+                        :disabled="saving"
+                        class="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-300 transition hover:bg-slate-700 disabled:opacity-50"
+                        @click="pending = ''"
+                    >
+                        Batal
+                    </button>
+                    <button
+                        type="button"
+                        :disabled="saving"
+                        class="rounded-lg border border-rose-500/40 bg-rose-950/60 px-3 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-900/60 disabled:opacity-50"
+                        @click="switchProject(false)"
+                    >
+                        Buang dan pindah
+                    </button>
+                    <button
+                        type="button"
+                        :disabled="saving"
+                        class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+                        @click="switchProject(true)"
+                    >
+                        Simpan dan pindah
+                    </button>
+                </div>
+            </dialog>
+        </div>
 
         <div class="flex flex-1 overflow-hidden">
-            <SidebarExplorer />
+            <SidebarExplorer v-show="state.isExplorerOpen.value" />
             <EditorPane />
             <section
+                v-show="state.isChatOpen.value"
                 class="flex w-[clamp(300px,28vw,420px)] min-w-0 shrink-0 flex-col"
             >
                 <ChatPanel
