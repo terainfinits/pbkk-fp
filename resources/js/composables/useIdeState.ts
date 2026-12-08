@@ -1,9 +1,9 @@
 // Fitur: Halaman IDE dan navigasi
 // connect with ../components/agent-ide/ChatPanel.vue, ../components/agent-ide/CreateModal.vue, ../components/agent-ide/EditorPane.vue
-// connect with ../components/agent-ide/FileDropZone.vue, ../components/agent-ide/HeaderNav.vue, ../components/agent-ide/SettingsModal.vue
-// connect with ../components/agent-ide/SidebarExplorer.vue, ../components/agent-ide/TerminalDrawer.vue, ../components/agent-ide/ToastStack.vue
-// connect with ../pages/AgentIdeApp.vue
-import { reactive, ref } from 'vue';
+// connect with ../components/agent-ide/FileDropZone.vue, ../components/agent-ide/GitPanel.vue, ../components/agent-ide/HeaderNav.vue
+// connect with ../components/agent-ide/SettingsModal.vue, ../components/agent-ide/SidebarExplorer.vue, ../components/agent-ide/TerminalDrawer.vue
+// connect with ../components/agent-ide/ToastStack.vue, ../pages/AgentIdeApp.vue
+import { nextTick, reactive, ref } from 'vue';
 
 export interface OpenTab {
   path: string;
@@ -43,6 +43,51 @@ export interface EditorProposal {
   canReject?: boolean;
 }
 
+export interface LintDiagnostic {
+  file: string;
+  line: number;
+  column: number;
+  endLine?: number;
+  endColumn?: number;
+  severity: 'error' | 'warning';
+  source: 'phpstan' | 'php' | 'eslint' | 'stylelint' | 'htmlhint';
+  rule: string;
+  message: string;
+}
+
+export interface LinterToolStatus {
+  available: boolean;
+  label: string;
+  extensions: string[];
+}
+
+function readBoolStorage(key: string, fallback: boolean): boolean {
+  if (typeof localStorage === 'undefined') return fallback;
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    return raw !== '0' && raw !== 'false';
+  } catch {
+    return fallback;
+  }
+}
+
+function writeBoolStorage(key: string, value: boolean) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(key, value ? '1' : '0');
+  } catch {
+    // ignore storage quota/privacy restrictions
+  }
+}
+
+function triggerLayoutResize() {
+  if (typeof window === 'undefined') return;
+  nextTick(() => {
+    window.dispatchEvent(new Event('resize'));
+  });
+}
+
 export function useIdeState() {
   const openTabs = reactive<OpenTab[]>([]);
   const activeTabPath = ref<string | null>(null);
@@ -57,6 +102,52 @@ export function useIdeState() {
   const agentStatusLabel = ref('Agent Engine Ready');
   const kernels = ref<KernelsResponse>({});
   const toasts = ref<Toast[]>([]);
+
+  // Toggleable UI panels (Explorer/Git sidebar & Coding Agent chat panel)
+  const isExplorerOpen = ref(readBoolStorage('ide.panel.explorer', true));
+  const isChatOpen = ref(readBoolStorage('ide.panel.chat', true));
+  const sidebarTab = ref<'explorer' | 'git'>('explorer');
+
+  // Git summary state (shared across HeaderNav, SidebarExplorer, Status Bar)
+  const gitBranch = ref('');
+  const gitChangedCount = ref(0);
+  const gitInitialized = ref(false);
+
+  // Linter diagnostics state (shared across EditorPane Monaco markers & TerminalDrawer Problems tab)
+  const diagnostics = ref<LintDiagnostic[]>([]);
+  const isLinting = ref(false);
+  const linterTools = ref<Record<string, LinterToolStatus>>({});
+
+  function setExplorerOpen(open: boolean) {
+    isExplorerOpen.value = open;
+    writeBoolStorage('ide.panel.explorer', open);
+    triggerLayoutResize();
+  }
+
+  function toggleExplorer() {
+    setExplorerOpen(!isExplorerOpen.value);
+  }
+
+  function setChatOpen(open: boolean) {
+    isChatOpen.value = open;
+    writeBoolStorage('ide.panel.chat', open);
+    triggerLayoutResize();
+  }
+
+  function toggleChat() {
+    setChatOpen(!isChatOpen.value);
+  }
+
+  function openSidebarTab(tab: 'explorer' | 'git') {
+    if (isExplorerOpen.value && sidebarTab.value === tab) {
+      setExplorerOpen(false);
+      return;
+    }
+    sidebarTab.value = tab;
+    if (!isExplorerOpen.value) {
+      setExplorerOpen(true);
+    }
+  }
 
   let toastSeq = 0;
   function pushToast(message: string, isError = false) {
@@ -81,6 +172,20 @@ export function useIdeState() {
     agentStatusLabel,
     kernels,
     toasts,
+    isExplorerOpen,
+    isChatOpen,
+    sidebarTab,
+    gitBranch,
+    gitChangedCount,
+    gitInitialized,
+    diagnostics,
+    isLinting,
+    linterTools,
+    setExplorerOpen,
+    toggleExplorer,
+    setChatOpen,
+    toggleChat,
+    openSidebarTab,
     pushToast,
   };
 }
