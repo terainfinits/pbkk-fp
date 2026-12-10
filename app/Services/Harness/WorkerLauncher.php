@@ -3,6 +3,7 @@
 namespace App\Services\Harness;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\PhpExecutableFinder;
 use Symfony\Component\Process\Process;
 use Throwable;
@@ -17,7 +18,11 @@ class WorkerLauncher
 
         try {
             $this->launch($run);
-        } catch (Throwable) {
+        } catch (Throwable $exception) {
+            Log::error('Unable to launch local harness worker.', [
+                'run_id' => $run,
+                'exception' => $exception->getMessage(),
+            ]);
             DB::table('agent_runs')->where('id', $run)->where('status', 'queued')
                 ->update(['stop_reason'=>'worker_launch_failed']);
         }
@@ -45,11 +50,24 @@ class WorkerLauncher
             throw new \RuntimeException('PHP CLI tidak tersedia.');
         }
         if (PHP_OS_FAMILY === 'Windows') {
-            $cmd = ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
-                "\$ErrorActionPreference='Stop'; Start-Process -WindowStyle Hidden -FilePath \$env:AGENT_PHP -WorkingDirectory \$env:AGENT_ROOT -ArgumentList 'artisan','harness:drain',\$env:AGENT_RUN"];
-        } else {
-            $cmd = ['/bin/sh', '-c', 'nohup "$AGENT_PHP" artisan harness:drain "$AGENT_RUN" </dev/null >/dev/null 2>&1 &'];
+            $command = 'start "" /B '.escapeshellarg($php)
+                .' -d '.escapeshellarg('sys_temp_dir='.storage_path('framework'))
+                .' '.escapeshellarg(base_path('artisan'))
+                .' harness:drain '.escapeshellarg((string) $run).' <NUL >NUL 2>&1';
+            exec($command, $output, $exitCode);
+
+            if ($exitCode !== 0) {
+                throw new \RuntimeException('Gagal memulai worker harness lokal.');
+            }
+
+            return;
         }
-        (new Process($cmd, base_path(), ['AGENT_PHP'=>$php,'AGENT_ROOT'=>base_path(),'AGENT_RUN'=>(string)$run]))->setTimeout(10)->mustRun();
+
+        $process = new Process(
+            ['/bin/sh', '-c', 'nohup "$AGENT_PHP" artisan harness:drain "$AGENT_RUN" </dev/null >/dev/null 2>&1 &'],
+            base_path(),
+            ['AGENT_PHP' => $php, 'AGENT_RUN' => (string) $run],
+        );
+        $process->setTimeout(10)->mustRun();
     }
 }
