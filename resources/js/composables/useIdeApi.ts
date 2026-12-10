@@ -17,8 +17,7 @@ export interface IdeRoutes {
   kernels: string;
   codeRun: string;
   agentPrompt: string;
-  compareRun?: string;
-  compareJudge?: string;
+  compare?: string;
   chats?: string;
   terminalExecute: string;
   terminalSession: string;
@@ -46,8 +45,7 @@ export const defaultRoutes: IdeRoutes = {
   kernels: '/ide/api/kernels',
   codeRun: '/ide/api/code/run',
   agentPrompt: '/ide/api/agent/prompt',
-  compareRun: '/ide/api/compare/run',
-  compareJudge: '/ide/api/compare/judge',
+  compare: '/ide/api/compare',
   chats: '/ide/api/chats',
   terminalExecute: '/ide/api/terminal/execute',
   terminalSession: '/ide/api/terminal/session',
@@ -103,50 +101,115 @@ export interface GitDiffResponse {
   error?: string;
 }
 
-export interface CompareRunPayload {
+export type CompareCheckStatus = 'pass' | 'fail' | 'skipped';
+
+export interface CompareCheck {
+  id: 'lint' | 'run';
+  label: string;
+  status: CompareCheckStatus;
+  detail: string;
+}
+
+export interface CompareCriterionScore {
+  score: number;
+  weight: number;
+  evidence: string;
+}
+
+/** One model's answer in a saved comparison, with its checks and scores. */
+export interface CompareAnswer {
+  key: string;
+  provider: string;
+  model: string;
+  status: 'pending' | 'done' | 'error';
+  text: string | null;
+  error: string | null;
+  latencyMs: number | null;
+  usage: { input: number | null; output: number | null };
+  costUsd: number | null;
+  checkable: boolean;
+  checks: CompareCheck[] | null;
+  checksScore: number | null;
+  judgeScore: number | null;
+  /** Final quality score out of 100: the judge's score, blended with the code checks when there are any. */
+  score: number | null;
+  rank: number | null;
+  lowConfidence: boolean;
+  criteria: Record<string, CompareCriterionScore> | null;
+  summary: string | null;
+}
+
+export interface CompareJudgeInfo {
+  provider: string;
+  model: string;
+  passes: number;
+  error: string | null;
+}
+
+export interface Comparison {
+  id: number;
+  prompt: string;
+  createdAt: string | null;
+  preset: string | null;
+  weights: Record<string, number> | null;
+  judges: CompareJudgeInfo[];
+  judgedAt: string | null;
+  bestId: string | null;
+  userPickKey: string | null;
+  agrees: boolean | null;
+  answers: CompareAnswer[];
+}
+
+export interface CompareHistoryItem {
+  id: number;
+  prompt: string;
+  createdAt: string | null;
+  models: string[];
+  answered: number;
+  best: { key: string; model: string; score: number | null } | null;
+  userPickKey: string | null;
+  agrees: boolean | null;
+}
+
+export interface CompareModelStats {
+  key: string;
+  provider: string;
+  model: string;
+  runs: number;
+  answered: number;
+  scored: number;
+  avgScore: number | null;
+  avgLatencyMs: number | null;
+  totalCostUsd: number | null;
+  judgeWins: number;
+  userPicks: number;
+}
+
+export interface CompareStats {
+  totals: {
+    comparisons: number;
+    judged: number;
+    voted: number;
+    agreed: number;
+    agreementRate: number | null;
+  };
+  models: CompareModelStats[];
+}
+
+export interface CompareJudgeTarget {
   provider: string;
   model: string;
   apiKey: string;
-  prompt: string;
-}
-
-/** One model's answer in compare mode. */
-export interface CompareRunResponse {
-  success: boolean;
-  provider?: string;
-  model?: string;
-  text?: string | null;
-  error?: string | null;
-  latencyMs?: number;
-  usage?: { input: number | null; output: number | null };
 }
 
 export interface CompareJudgePayload {
-  prompt: string;
   preset: string;
-  judge: { provider: string; model: string; apiKey: string };
-  answers: { id: string; text: string; latencyMs: number | null }[];
+  weights?: Record<string, number>;
+  judge: CompareJudgeTarget;
+  secondJudge?: CompareJudgeTarget | null;
 }
 
-/** One answer's score from the judge; `score` is a weighted total out of 100. */
-export interface CompareJudgeResult {
-  id: string;
-  score: number;
-  rank: number;
-  lowConfidence: boolean;
-  summary: string;
-  criteria: Record<string, { score: number; weight: number; evidence: string }>;
-}
-
-export interface CompareJudgeResponse {
-  success: boolean;
-  error?: string;
-  judge?: { provider: string; model: string };
-  preset?: string;
-  passes?: number;
-  bestId?: string | null;
-  results?: CompareJudgeResult[];
-}
+type Ok<T> = T & { success: boolean; error?: string };
 
 export interface LintResponse {
   success: boolean;
@@ -214,6 +277,7 @@ async function get<T = any>(url: string): Promise<T> {
 
 export function createIdeApi(routes: IdeRoutes, project = 'ide') {
   const chatsEndpoint = routes.chats || '/ide/api/chats';
+  const compareBase = routes.compare || defaultRoutes.compare!;
   const scope = (url: string) => url + (url.includes('?') ? '&' : '?') + 'project=' + encodeURIComponent(project);
   return {
     routes,
@@ -265,10 +329,21 @@ export function createIdeApi(routes: IdeRoutes, project = 'ide') {
       currentCode: string;
       sessionId?: number | null;
     }) => post(scope(routes.agentPrompt), payload),
-    compareRun: (payload: CompareRunPayload) =>
-      post<CompareRunResponse>(scope(routes.compareRun || defaultRoutes.compareRun!), payload),
-    compareJudge: (payload: CompareJudgePayload) =>
-      post<CompareJudgeResponse>(scope(routes.compareJudge || defaultRoutes.compareJudge!), payload),
+    // Compare mode: one prompt, several models, saved for history and stats.
+    compareCreate: (prompt: string, models: { provider: string; model: string }[]) =>
+      post<Ok<{ comparison?: Comparison }>>(scope(compareBase), { prompt, models }),
+    compareRun: (id: number, key: string, apiKey: string) =>
+      post<Ok<{ answer?: CompareAnswer }>>(scope(`${compareBase}/${id}/run`), { key, apiKey }),
+    compareCheck: (id: number, key: string) =>
+      post<Ok<{ answer?: CompareAnswer }>>(scope(`${compareBase}/${id}/check`), { key }),
+    compareJudge: (id: number, payload: CompareJudgePayload) =>
+      post<Ok<{ comparison?: Comparison; judges?: CompareJudgeInfo[] }>>(scope(`${compareBase}/${id}/judge`), payload),
+    compareVote: (id: number, key: string | null) =>
+      post<Ok<{ userPickKey?: string | null; agrees?: boolean | null }>>(scope(`${compareBase}/${id}/vote`), { key }),
+    compareHistory: () => get<Ok<{ comparisons?: CompareHistoryItem[] }>>(scope(compareBase)),
+    compareShow: (id: number) => get<Ok<{ comparison?: Comparison }>>(scope(`${compareBase}/${id}`)),
+    compareDelete: (id: number) => del<Ok<object>>(scope(`${compareBase}/${id}`)),
+    compareStats: () => get<Ok<Partial<CompareStats>>>(scope(`${compareBase}/stats`)),
     fetchChatSessions: (search = '') =>
       get(scope(`${chatsEndpoint}${search ? `?search=${encodeURIComponent(search)}` : ''}`)),
     createChatSession: (title?: string, provider?: string, model?: string) =>

@@ -1,15 +1,21 @@
 <!-- Fitur: Mode bandingkan model
-connect with ./ChatPanel.vue, ./CompareResultCard.vue, ../../composables/useIdeApi.ts, ../../lib/aiProviders.ts, ../../lib/compare.ts -->
+connect with ./ChatPanel.vue, ./CompareResultCard.vue, ./CompareJudgeSettings.vue, ./CompareHistory.vue, ./CompareStats.vue
+connect with ../../composables/useIdeApi.ts, ../../lib/aiProviders.ts, ../../lib/compare.ts, ../../pages/AgentIdeApp.vue -->
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import CompareHistory from './CompareHistory.vue';
+import CompareJudgeSettings from './CompareJudgeSettings.vue';
 import CompareResultCard from './CompareResultCard.vue';
+import CompareStats from './CompareStats.vue';
 import type {
-    CompareJudgeResponse,
-    CompareRunResponse,
+    CompareAnswer,
+    CompareJudgeTarget,
+    Comparison,
     IdeApi,
 } from '@/composables/useIdeApi';
 import { providers, readStoredApiKey } from '@/lib/aiProviders';
 import {
+    DEFAULT_CUSTOM_WEIGHTS,
     MAX_COMPARE_MODELS,
     RUBRIC_PRESETS,
     compareKey,
@@ -20,31 +26,44 @@ import {
 } from '@/lib/compare';
 
 const props = defineProps<{ senopatiConfigured: boolean }>();
+const emit = defineEmits<{ useModel: [provider: string, model: string] }>();
 
 const ide = inject<{ api: IdeApi; openSettings?: () => void }>('ide')!;
 
-const SELECTION_KEY = 'compare_selected_models';
-const JUDGE_KEY = 'compare_judge';
-const PRESET_KEY = 'compare_preset';
+const STORAGE = {
+    selection: 'compare_selected_models',
+    judge: 'compare_judge',
+    secondJudge: 'compare_second_judge',
+    preset: 'compare_preset',
+    weights: 'compare_weights',
+};
 const NO_JUDGE = 'none';
+const UNREACHABLE = 'Tidak dapat menghubungi server IDE.';
+
+type View = 'results' | 'history' | 'stats';
+const view = ref<View>('results');
+const views: { id: View; label: string; icon: string }[] = [
+    { id: 'results', label: 'Hasil', icon: 'fa-table-columns' },
+    { id: 'history', label: 'Riwayat', icon: 'fa-clock-rotate-left' },
+    { id: 'stats', label: 'Statistik', icon: 'fa-chart-simple' },
+];
 
 const prompt = ref('');
-const lastPrompt = ref('');
+const comparison = ref<Omit<Comparison, 'answers'> | null>(null);
 const results = ref<CompareResult[]>([]);
 const selected = ref<string[]>([]);
 const keyRevision = ref(0);
+const refreshKey = ref(0);
 let runId = 0;
 
-// '' = automatic choice, NO_JUDGE = skip scoring, otherwise a compare key.
+const creating = ref(false);
+const createError = ref('');
 const judgeChoice = ref('');
+const secondJudgeChoice = ref('');
 const preset = ref<RubricPreset>('general');
+const weights = ref<Record<string, number>>({ ...DEFAULT_CUSTOM_WEIGHTS });
 const judging = ref(false);
 const judgeError = ref('');
-const judgedBy = ref<{ model: string; preset: string; passes: number } | null>(
-    null,
-);
-const bestId = ref<string | null>(null);
-let judgeRunId = 0;
 
 // A provider is usable only with a saved key; Senopati can also use the server's key.
 const usableProviders = computed(() => {
@@ -74,20 +93,20 @@ const activeSelection = computed(() =>
 const atLimit = computed(
     () => activeSelection.value.length >= MAX_COMPARE_MODELS,
 );
-const running = computed(() =>
-    results.value.some((r) => r.status === 'running'),
+const running = computed(
+    () => creating.value || results.value.some((r) => r.status === 'running'),
 );
+const checking = computed(() => results.value.some((r) => r.checking));
+const busy = computed(() => running.value || checking.value || judging.value);
 const answered = computed(() =>
     results.value.filter((r) => r.status === 'done'),
 );
 const canRun = computed(
     () =>
-        !running.value &&
-        !judging.value &&
+        !busy.value &&
         activeSelection.value.length > 0 &&
         prompt.value.trim() !== '',
 );
-
 const contestantProviders = computed(
     () =>
         new Set(activeSelection.value.map((k) => splitCompareKey(k).provider)),
@@ -103,18 +122,32 @@ const effectiveJudge = computed(() => {
     );
     return outsider ?? answered.value[0]?.key ?? activeSelection.value[0] ?? '';
 });
+const effectiveSecondJudge = computed(() =>
+    effectiveJudge.value &&
+    usableKeys.value.has(secondJudgeChoice.value) &&
+    secondJudgeChoice.value !== effectiveJudge.value
+        ? secondJudgeChoice.value
+        : '',
+);
 const judgeSharesProvider = computed(
     () =>
-        !!effectiveJudge.value &&
-        contestantProviders.value.has(
-            splitCompareKey(effectiveJudge.value).provider,
-        ),
+        [effectiveJudge.value, effectiveSecondJudge.value]
+            .filter(Boolean)
+            .every((k) =>
+                contestantProviders.value.has(splitCompareKey(k).provider),
+            ) && !!effectiveJudge.value,
+);
+const weightsValid = computed(
+    () =>
+        preset.value !== 'custom' ||
+        Object.values(weights.value).reduce((a, b) => a + (b || 0), 0) === 100,
 );
 const canRescore = computed(
     () =>
+        !!comparison.value &&
         !!effectiveJudge.value &&
-        !running.value &&
-        !judging.value &&
+        weightsValid.value &&
+        !busy.value &&
         answered.value.length > 0,
 );
 
@@ -129,8 +162,44 @@ const summary = computed(() => {
         : base;
 });
 
+const judgedBy = computed(() => {
+    const judges = comparison.value?.judges ?? [];
+    if (!comparison.value?.judgedAt || judges.length === 0) return null;
+    const ok = judges.filter((j) => !j.error);
+    return {
+        names: ok.map((j) => `${j.model} (${j.passes} putaran)`).join(' + '),
+        failed: judges.filter((j) => j.error),
+        preset:
+            RUBRIC_PRESETS.find((p) => p.id === comparison.value?.preset)
+                ?.label ?? comparison.value?.preset,
+    };
+});
+
 function labelFor(provider: string) {
     return providers.find((p) => p.id === provider)?.label ?? provider;
+}
+
+function toResult(answer: CompareAnswer): CompareResult {
+    return { ...answer, providerLabel: labelFor(answer.provider) };
+}
+
+function applyComparison(next: Comparison) {
+    const { answers, ...meta } = next;
+    comparison.value = meta;
+    results.value = answers.map(toResult);
+}
+
+function updateAnswer(
+    slot: CompareResult,
+    answer: CompareAnswer | undefined,
+    error?: string,
+) {
+    if (answer) Object.assign(slot, answer, { checking: false });
+    else {
+        slot.status = 'error';
+        slot.error = error || 'Model gagal menjawab.';
+        slot.checking = false;
+    }
 }
 
 function isSelected(provider: string, model: string) {
@@ -168,22 +237,36 @@ function remember(key: string, value: string) {
     }
 }
 
-watch(selected, (keys) => remember(SELECTION_KEY, JSON.stringify(keys)));
-watch(judgeChoice, (choice) => remember(JUDGE_KEY, choice));
-watch(preset, (value) => remember(PRESET_KEY, value));
+watch(selected, (v) => remember(STORAGE.selection, JSON.stringify(v)));
+watch(judgeChoice, (v) => remember(STORAGE.judge, v));
+watch(secondJudgeChoice, (v) => remember(STORAGE.secondJudge, v));
+watch(preset, (v) => remember(STORAGE.preset, v));
+watch(weights, (v) => remember(STORAGE.weights, JSON.stringify(v)), {
+    deep: true,
+});
 
 onMounted(() => {
     try {
-        const saved = JSON.parse(localStorage.getItem(SELECTION_KEY) || '[]');
+        const saved = JSON.parse(
+            localStorage.getItem(STORAGE.selection) || '[]',
+        );
         if (Array.isArray(saved)) {
             selected.value = saved.filter(
                 (k): k is string => typeof k === 'string',
             );
         }
-        judgeChoice.value = localStorage.getItem(JUDGE_KEY) ?? '';
-        const savedPreset = localStorage.getItem(PRESET_KEY);
+        judgeChoice.value = localStorage.getItem(STORAGE.judge) ?? '';
+        secondJudgeChoice.value =
+            localStorage.getItem(STORAGE.secondJudge) ?? '';
+        const savedPreset = localStorage.getItem(STORAGE.preset);
         if (RUBRIC_PRESETS.some((p) => p.id === savedPreset)) {
             preset.value = savedPreset as RubricPreset;
+        }
+        const savedWeights = JSON.parse(
+            localStorage.getItem(STORAGE.weights) || 'null',
+        );
+        if (savedWeights && typeof savedWeights === 'object') {
+            weights.value = { ...DEFAULT_CUSTOM_WEIGHTS, ...savedWeights };
         }
     } catch {
         // ignore unreadable or blocked storage
@@ -196,244 +279,369 @@ onBeforeUnmount(() => {
     window.removeEventListener('ide:keys-updated', refreshKeys);
 });
 
-function clearScores() {
-    judgeRunId++;
-    judging.value = false;
-    judgeError.value = '';
-    judgedBy.value = null;
-    bestId.value = null;
-    for (const r of results.value) r.score = null;
-}
-
 async function run() {
     if (!canRun.value) return;
     const text = prompt.value.trim();
     const current = ++runId;
-    lastPrompt.value = text;
-    clearScores();
+    view.value = 'results';
+    createError.value = '';
+    judgeError.value = '';
+    comparison.value = null;
+    results.value = [];
+    creating.value = true;
 
-    results.value = activeSelection.value
+    const models = activeSelection.value
         .slice(0, MAX_COMPARE_MODELS)
-        .map((key) => {
-            const { provider, model } = splitCompareKey(key);
-            return {
-                key,
-                provider,
-                providerLabel: labelFor(provider),
-                model,
-                status: 'running',
-                text: '',
-                error: '',
-                latencyMs: null,
-                usage: null,
-                score: null,
-            };
-        });
-
-    // One request per model, all at once: each card fills in as soon as its model answers.
-    await Promise.all(
-        results.value.map(async (slot) => {
-            let response: CompareRunResponse;
-            try {
-                response = await ide.api.compareRun({
-                    provider: slot.provider,
-                    model: slot.model,
-                    apiKey: readStoredApiKey(slot.provider),
-                    prompt: text,
-                });
-            } catch {
-                response = {
-                    success: false,
-                    error: 'Tidak dapat menghubungi server IDE.',
-                };
-            }
-            if (current !== runId) return;
-            const ok = response.success && !!response.text;
-            slot.status = ok ? 'done' : 'error';
-            slot.text = ok ? (response.text as string) : '';
-            slot.error = ok ? '' : response.error || 'Model gagal menjawab.';
-            slot.latencyMs = response.latencyMs ?? null;
-            slot.usage = response.usage ?? null;
-        }),
-    );
-
-    if (current === runId) await scoreAnswers();
-}
-
-// Sends every successful answer to the judge; failed answers are not scored.
-async function scoreAnswers() {
-    const judgeKey = effectiveJudge.value;
-    const graded = answered.value;
-    if (!judgeKey || graded.length === 0) return;
-
-    clearScores();
-    const current = judgeRunId;
-    judging.value = true;
-    const { provider, model } = splitCompareKey(judgeKey);
-    const presetId = preset.value;
-
-    let response: CompareJudgeResponse;
-    try {
-        response = await ide.api.compareJudge({
-            prompt: lastPrompt.value,
-            preset: presetId,
-            judge: { provider, model, apiKey: readStoredApiKey(provider) },
-            answers: graded.map((r) => ({
-                id: r.key,
-                text: r.text,
-                latencyMs: r.latencyMs,
-            })),
-        });
-    } catch {
-        response = {
-            success: false,
-            error: 'Tidak dapat menghubungi server IDE.',
-        };
-    }
-    if (current !== judgeRunId) return;
-    judging.value = false;
-
-    if (!response.success || !response.results) {
-        judgeError.value = response.error || 'Penilaian gagal.';
+        .map(splitCompareKey);
+    const created = await ide.api.compareCreate(text, models).catch(() => ({
+        success: false,
+        error: UNREACHABLE,
+        comparison: undefined,
+    }));
+    creating.value = false;
+    if (current !== runId) return;
+    if (!created.success || !created.comparison) {
+        createError.value = created.error || 'Perbandingan gagal dibuat.';
         return;
     }
-    for (const { id, ...score } of response.results) {
-        const card = results.value.find((r) => r.key === id);
-        if (card) card.score = score;
+    applyComparison(created.comparison);
+    const id = created.comparison.id;
+
+    // One request per model, all at once: each card fills in as soon as its model answers.
+    for (const slot of results.value) slot.status = 'running';
+    await Promise.all(
+        results.value.map(async (slot) => {
+            const res = await ide.api
+                .compareRun(id, slot.key, readStoredApiKey(slot.provider))
+                .catch(() => ({
+                    success: false,
+                    error: UNREACHABLE,
+                    answer: undefined,
+                }));
+            if (current === runId) updateAnswer(slot, res.answer, res.error);
+        }),
+    );
+    if (current !== runId) return;
+
+    await runChecks(id, current);
+    if (current !== runId) return;
+    if (effectiveJudge.value && weightsValid.value) await scoreAnswers();
+    refreshKey.value++;
+}
+
+// Lints and sandbox-runs the code in every answer that has some, in parallel.
+async function runChecks(id: number, current: number) {
+    const targets = results.value.filter(
+        (r) => r.status === 'done' && r.checkable,
+    );
+    await Promise.all(
+        targets.map(async (slot) => {
+            slot.checking = true;
+            const res = await ide.api.compareCheck(id, slot.key).catch(() => ({
+                success: false,
+                error: UNREACHABLE,
+                answer: undefined,
+            }));
+            if (current !== runId) return;
+            if (res.answer)
+                Object.assign(slot, res.answer, { checking: false });
+            else slot.checking = false;
+        }),
+    );
+}
+
+function judgeTarget(key: string): CompareJudgeTarget {
+    const { provider, model } = splitCompareKey(key);
+    return { provider, model, apiKey: readStoredApiKey(provider) };
+}
+
+// Sends every successful answer to the judge(s); failed answers are not scored.
+async function scoreAnswers() {
+    const id = comparison.value?.id;
+    if (!id || !effectiveJudge.value || answered.value.length === 0) return;
+    const current = runId;
+    judging.value = true;
+    judgeError.value = '';
+
+    const res = await ide.api
+        .compareJudge(id, {
+            preset: preset.value,
+            weights: preset.value === 'custom' ? weights.value : undefined,
+            judge: judgeTarget(effectiveJudge.value),
+            secondJudge: effectiveSecondJudge.value
+                ? judgeTarget(effectiveSecondJudge.value)
+                : null,
+        })
+        .catch(() => ({
+            success: false,
+            error: UNREACHABLE,
+            comparison: undefined,
+        }));
+    judging.value = false;
+    if (current !== runId) return;
+
+    if (!res.success || !res.comparison) {
+        judgeError.value = res.error || 'Penilaian gagal.';
+        return;
     }
-    bestId.value = response.bestId ?? null;
-    judgedBy.value = {
-        model,
-        preset:
-            RUBRIC_PRESETS.find((p) => p.id === presetId)?.label ?? presetId,
-        passes: response.passes ?? 0,
-    };
+    applyComparison(res.comparison);
+    refreshKey.value++;
+}
+
+async function vote(key: string) {
+    const id = comparison.value?.id;
+    if (!id || !comparison.value) return;
+    const next = comparison.value.userPickKey === key ? null : key;
+    const res = await ide.api.compareVote(id, next).catch(() => null);
+    if (res?.success && comparison.value?.id === id) {
+        comparison.value.userPickKey = res.userPickKey ?? null;
+        comparison.value.agrees = res.agrees ?? null;
+        refreshKey.value++;
+    }
+}
+
+async function openComparison(id: number) {
+    if (busy.value) return;
+    const res = await ide.api.compareShow(id).catch(() => null);
+    if (!res?.success || !res.comparison) return;
+    runId++;
+    createError.value = '';
+    judgeError.value = '';
+    applyComparison(res.comparison);
+    prompt.value = res.comparison.prompt;
+    view.value = 'results';
+}
+
+function onDeleted(id: number) {
+    if (comparison.value?.id === id) {
+        comparison.value = null;
+        results.value = [];
+    }
+    refreshKey.value++;
 }
 </script>
 
 <template>
     <div class="flex min-h-0 flex-col">
-        <div class="min-h-0 flex-1 overflow-auto p-3">
-            <div
-                v-if="results.length === 0"
-                class="flex h-full flex-col items-center justify-center gap-2 px-6 text-center"
+        <nav
+            class="flex shrink-0 items-center gap-1 border-b border-slate-800 px-3 py-1.5"
+            aria-label="Tampilan mode bandingkan"
+        >
+            <button
+                v-for="v in views"
+                :key="v.id"
+                type="button"
+                class="flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] transition"
+                :class="
+                    view === v.id
+                        ? 'bg-slate-800 text-slate-100'
+                        : 'text-slate-400 hover:text-slate-200'
+                "
+                :aria-current="view === v.id ? 'page' : undefined"
+                @click="view = v.id"
             >
-                <span
-                    class="flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-500/30 bg-indigo-600/15 text-indigo-300"
-                >
-                    <i
-                        class="fa-solid fa-code-compare text-sm"
-                        aria-hidden="true"
-                    ></i>
-                </span>
-                <p class="text-xs font-medium text-slate-200">
-                    Satu prompt, beberapa model, jawaban berdampingan.
-                </p>
-                <p class="max-w-sm text-[11px] leading-snug text-slate-500">
-                    Pilih model di bawah lalu kirim prompt. Hanya provider yang
-                    sudah punya API key yang ikut dibandingkan. Model penilai
-                    memberi skor kualitas 0–100 untuk tiap jawaban.
-                </p>
-            </div>
+                <i
+                    class="fa-solid text-[9px]"
+                    :class="v.icon"
+                    aria-hidden="true"
+                ></i>
+                {{ v.label }}
+            </button>
+        </nav>
+
+        <div class="min-h-0 flex-1 overflow-auto p-3">
+            <CompareHistory
+                v-if="view === 'history'"
+                :refresh-key="refreshKey"
+                :active-id="comparison?.id ?? null"
+                @open="openComparison"
+                @deleted="onDeleted"
+            />
+            <CompareStats
+                v-else-if="view === 'stats'"
+                :refresh-key="refreshKey"
+            />
 
             <template v-else>
-                <div class="mb-3 space-y-1">
-                    <p
-                        class="line-clamp-2 text-[11.5px] text-slate-300 select-text"
-                        :title="lastPrompt"
-                    >
-                        <span class="font-semibold text-slate-500"
-                            >Prompt:</span
-                        >
-                        {{ lastPrompt }}
-                    </p>
-                    <p
-                        v-if="summary"
-                        class="font-mono text-[10px] text-slate-500"
-                    >
-                        {{ summary }}
-                    </p>
-                    <div
-                        role="status"
-                        class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px]"
-                    >
-                        <span
-                            v-if="judging"
-                            class="flex items-center gap-1.5 text-indigo-300"
-                        >
-                            <i
-                                class="fa-solid fa-circle-notch fa-spin text-[9px]"
-                                aria-hidden="true"
-                            ></i>
-                            Menilai dengan
-                            {{ splitCompareKey(effectiveJudge).model }} (2
-                            putaran, urutan dibalik)…
-                        </span>
-                        <span
-                            v-else-if="judgeError"
-                            class="flex items-center gap-1.5 text-rose-300"
-                        >
-                            <i
-                                class="fa-solid fa-triangle-exclamation text-[9px]"
-                                aria-hidden="true"
-                            ></i>
-                            Penilaian gagal: {{ judgeError }}
-                        </span>
-                        <span
-                            v-else-if="judgedBy"
-                            class="text-slate-400"
-                            title="Skor adalah penilaian model AI berdasarkan rubrik, bukan kebenaran mutlak."
-                        >
-                            <i
-                                class="fa-solid fa-scale-balanced mr-1 text-[9px] text-slate-500"
-                                aria-hidden="true"
-                            ></i>
-                            Skor kualitas dari {{ judgedBy.model }} · rubrik
-                            {{ judgedBy.preset }} ·
-                            {{
-                                judgedBy.passes === 2
-                                    ? '2 putaran (urutan dibalik)'
-                                    : '1 putaran, konsistensi tidak dicek'
-                            }}
-                        </span>
-                        <button
-                            v-if="canRescore && (judgeError || judgedBy)"
-                            type="button"
-                            class="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300 transition hover:bg-slate-800"
-                            @click="scoreAnswers"
-                        >
-                            <i
-                                class="fa-solid fa-rotate-right mr-0.5 text-[8px]"
-                                aria-hidden="true"
-                            ></i>
-                            Nilai ulang
-                        </button>
-                        <button
-                            v-else-if="
-                                canRescore && !judgedBy && !running && !judging
-                            "
-                            type="button"
-                            class="rounded border border-indigo-500/40 bg-indigo-600/15 px-1.5 py-0.5 text-[10px] text-indigo-200 transition hover:bg-indigo-600/25"
-                            @click="scoreAnswers"
-                        >
-                            <i
-                                class="fa-solid fa-scale-balanced mr-0.5 text-[8px]"
-                                aria-hidden="true"
-                            ></i>
-                            Nilai jawaban
-                        </button>
-                    </div>
+                <p
+                    v-if="createError"
+                    role="alert"
+                    class="mb-3 text-[11px] text-rose-300"
+                >
+                    {{ createError }}
+                </p>
+                <div
+                    v-if="creating"
+                    class="flex h-full items-center justify-center gap-2 text-[11px] text-slate-400"
+                >
+                    <i
+                        class="fa-solid fa-circle-notch fa-spin text-[10px]"
+                        aria-hidden="true"
+                    ></i>
+                    Menyiapkan perbandingan…
                 </div>
                 <div
-                    class="grid [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))] gap-3"
+                    v-else-if="results.length === 0"
+                    class="flex h-full flex-col items-center justify-center gap-2 px-6 text-center"
                 >
-                    <CompareResultCard
-                        v-for="r in results"
-                        :key="r.key"
-                        :result="r"
-                        :best="r.key === bestId"
-                    />
+                    <span
+                        class="flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-500/30 bg-indigo-600/15 text-indigo-300"
+                    >
+                        <i
+                            class="fa-solid fa-code-compare text-sm"
+                            aria-hidden="true"
+                        ></i>
+                    </span>
+                    <p class="text-xs font-medium text-slate-200">
+                        Satu prompt, beberapa model, jawaban berdampingan.
+                    </p>
+                    <p class="max-w-md text-[11px] leading-snug text-slate-500">
+                        Pilih model di bawah lalu kirim prompt. Hanya provider
+                        yang sudah punya API key yang ikut dibandingkan. Kode di
+                        jawaban diperiksa (lint dan dijalankan di sandbox), lalu
+                        model penilai memberi skor kualitas 0–100.
+                    </p>
                 </div>
+
+                <template v-else>
+                    <div class="mb-3 space-y-1">
+                        <p
+                            class="line-clamp-2 text-[11.5px] text-slate-300 select-text"
+                            :title="comparison?.prompt"
+                        >
+                            <span class="font-semibold text-slate-500"
+                                >Prompt:</span
+                            >
+                            {{ comparison?.prompt }}
+                        </p>
+                        <p
+                            v-if="summary"
+                            class="font-mono text-[10px] text-slate-500"
+                        >
+                            {{ summary }}
+                        </p>
+                        <div
+                            role="status"
+                            class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px]"
+                        >
+                            <span
+                                v-if="checking"
+                                class="flex items-center gap-1.5 text-indigo-300"
+                            >
+                                <i
+                                    class="fa-solid fa-circle-notch fa-spin text-[9px]"
+                                    aria-hidden="true"
+                                ></i>
+                                Memeriksa kode di sandbox…
+                            </span>
+                            <span
+                                v-else-if="judging"
+                                class="flex items-center gap-1.5 text-indigo-300"
+                            >
+                                <i
+                                    class="fa-solid fa-circle-notch fa-spin text-[9px]"
+                                    aria-hidden="true"
+                                ></i>
+                                Menilai dengan
+                                {{ splitCompareKey(effectiveJudge).model
+                                }}{{
+                                    effectiveSecondJudge
+                                        ? ` dan ${splitCompareKey(effectiveSecondJudge).model}`
+                                        : ''
+                                }}
+                                (2 putaran, urutan dibalik)…
+                            </span>
+                            <span
+                                v-else-if="judgeError"
+                                class="flex items-center gap-1.5 text-rose-300"
+                            >
+                                <i
+                                    class="fa-solid fa-triangle-exclamation text-[9px]"
+                                    aria-hidden="true"
+                                ></i>
+                                Penilaian gagal: {{ judgeError }}
+                            </span>
+                            <span
+                                v-else-if="judgedBy"
+                                class="text-slate-400"
+                                title="Skor adalah penilaian model AI berdasarkan rubrik, digabung dengan hasil cek kode. Bukan kebenaran mutlak."
+                            >
+                                <i
+                                    class="fa-solid fa-scale-balanced mr-1 text-[9px] text-slate-500"
+                                    aria-hidden="true"
+                                ></i>
+                                Skor kualitas dari {{ judgedBy.names }} · rubrik
+                                {{ judgedBy.preset }}
+                                <span
+                                    v-for="j in judgedBy.failed"
+                                    :key="j.model"
+                                    class="text-amber-300"
+                                >
+                                    · {{ j.model }} gagal menilai</span
+                                >
+                            </span>
+                            <span
+                                v-if="
+                                    !busy &&
+                                    comparison?.agrees !== null &&
+                                    comparison?.agrees !== undefined
+                                "
+                                :class="
+                                    comparison.agrees
+                                        ? 'text-emerald-300'
+                                        : 'text-sky-300'
+                                "
+                            >
+                                ·
+                                {{
+                                    comparison.agrees
+                                        ? 'Penilai setuju dengan pilihanmu'
+                                        : 'Penilai memilih jawaban lain'
+                                }}
+                            </span>
+                            <button
+                                v-if="canRescore"
+                                type="button"
+                                class="rounded border px-1.5 py-0.5 text-[10px] transition"
+                                :class="
+                                    judgedBy || judgeError
+                                        ? 'border-slate-700 text-slate-300 hover:bg-slate-800'
+                                        : 'border-indigo-500/40 bg-indigo-600/15 text-indigo-200 hover:bg-indigo-600/25'
+                                "
+                                @click="scoreAnswers"
+                            >
+                                <i
+                                    class="fa-solid mr-0.5 text-[8px]"
+                                    :class="
+                                        judgedBy || judgeError
+                                            ? 'fa-rotate-right'
+                                            : 'fa-scale-balanced'
+                                    "
+                                    aria-hidden="true"
+                                ></i>
+                                {{
+                                    judgedBy || judgeError
+                                        ? 'Nilai ulang'
+                                        : 'Nilai jawaban'
+                                }}
+                            </button>
+                        </div>
+                    </div>
+                    <div
+                        class="grid [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))] gap-3"
+                    >
+                        <CompareResultCard
+                            v-for="r in results"
+                            :key="r.key"
+                            :result="r"
+                            :best="r.key === comparison?.bestId"
+                            :picked="r.key === comparison?.userPickKey"
+                            :can-vote="answered.length > 1 && !busy"
+                            @vote="vote(r.key)"
+                            @use-model="emit('useModel', r.provider, r.model)"
+                        />
+                    </div>
+                </template>
             </template>
         </div>
 
@@ -462,7 +670,7 @@ async function scoreAnswers() {
             </div>
 
             <template v-else>
-                <fieldset class="space-y-1.5" :disabled="running || judging">
+                <fieldset class="space-y-1.5" :disabled="busy">
                     <legend
                         class="flex w-full items-center justify-between text-[10px] text-slate-400"
                     >
@@ -510,61 +718,15 @@ async function scoreAnswers() {
                     </div>
                 </fieldset>
 
-                <fieldset
-                    class="flex flex-wrap items-center gap-x-3 gap-y-1.5"
-                    :disabled="running || judging"
-                >
-                    <legend class="sr-only">Penilaian jawaban</legend>
-                    <label
-                        class="flex min-w-0 items-center gap-1.5 text-[10px] text-slate-400"
-                    >
-                        Penilai
-                        <select
-                            v-model="judgeChoice"
-                            class="max-w-[14rem] min-w-0 rounded-md border border-slate-700/90 bg-[#0e1424] px-1.5 py-0.5 font-mono text-[10px] text-slate-200 outline-none focus:border-indigo-500"
-                        >
-                            <option value="">
-                                Otomatis{{
-                                    effectiveJudge && judgeChoice === ''
-                                        ? ` (${splitCompareKey(effectiveJudge).model})`
-                                        : ''
-                                }}
-                            </option>
-                            <option :value="NO_JUDGE">Tanpa penilaian</option>
-                            <optgroup
-                                v-for="p in usableProviders"
-                                :key="p.id"
-                                :label="p.label"
-                            >
-                                <option
-                                    v-for="m in p.models"
-                                    :key="m"
-                                    :value="compareKey(p.id, m)"
-                                >
-                                    {{ m }}
-                                </option>
-                            </optgroup>
-                        </select>
-                    </label>
-                    <label
-                        v-if="effectiveJudge"
-                        class="flex items-center gap-1.5 text-[10px] text-slate-400"
-                    >
-                        Rubrik
-                        <select
-                            v-model="preset"
-                            class="rounded-md border border-slate-700/90 bg-[#0e1424] px-1.5 py-0.5 text-[10px] text-slate-200 outline-none focus:border-indigo-500"
-                        >
-                            <option
-                                v-for="p in RUBRIC_PRESETS"
-                                :key="p.id"
-                                :value="p.id"
-                            >
-                                {{ p.label }}
-                            </option>
-                        </select>
-                    </label>
-                </fieldset>
+                <CompareJudgeSettings
+                    v-model:judge="judgeChoice"
+                    v-model:second-judge="secondJudgeChoice"
+                    v-model:preset="preset"
+                    v-model:weights="weights"
+                    :usable-providers="usableProviders"
+                    :effective-judge="effectiveJudge"
+                    :disabled="busy"
+                />
                 <p
                     v-if="judgeSharesProvider"
                     class="text-[10px] leading-snug text-amber-300/90"
@@ -616,7 +778,7 @@ async function scoreAnswers() {
                     >
                         <i
                             :class="
-                                running || judging
+                                busy
                                     ? 'fa-solid fa-circle-notch fa-spin'
                                     : 'fa-solid fa-code-compare'
                             "
@@ -626,9 +788,11 @@ async function scoreAnswers() {
                         <span>{{
                             running
                                 ? 'Membandingkan…'
-                                : judging
-                                  ? 'Menilai…'
-                                  : `Bandingkan (${Math.min(activeSelection.length, MAX_COMPARE_MODELS)})`
+                                : checking
+                                  ? 'Memeriksa kode…'
+                                  : judging
+                                    ? 'Menilai…'
+                                    : `Bandingkan (${Math.min(activeSelection.length, MAX_COMPARE_MODELS)})`
                         }}</span>
                     </button>
                 </div>

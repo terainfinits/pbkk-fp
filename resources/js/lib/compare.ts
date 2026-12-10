@@ -1,36 +1,34 @@
 // Fitur: Mode bandingkan model
 // connect with ../components/agent-ide/ComparePanel.vue, ../components/agent-ide/CompareResultCard.vue, ../composables/useIdeApi.ts
+// connect with ../components/agent-ide/CompareJudgeSettings.vue, ../components/agent-ide/CompareHistory.vue, ../components/agent-ide/CompareStats.vue
 
-import type { CompareJudgeResult } from '@/composables/useIdeApi';
+import type { CompareAnswer } from '@/composables/useIdeApi';
 
 export const MAX_COMPARE_MODELS = 6;
 
-export type CompareStatus = 'running' | 'done' | 'error';
-
-/** The judge's verdict on one answer, as returned by the server. */
-export type CompareScore = Omit<CompareJudgeResult, 'id'>;
-
-export type CompareResult = {
-    key: string;
-    provider: string;
+/** A saved answer as shown on a card; `running` while its request is in flight. */
+export type CompareResult = Omit<CompareAnswer, 'status'> & {
+    status: CompareAnswer['status'] | 'running';
     providerLabel: string;
-    model: string;
-    status: CompareStatus;
-    text: string;
-    error: string;
-    latencyMs: number | null;
-    usage: { input: number | null; output: number | null } | null;
-    score?: CompareScore | null;
+    checking?: boolean;
 };
 
-export type RubricPreset = 'general' | 'code' | 'explain';
+export type RubricPreset = 'general' | 'code' | 'explain' | 'custom';
 
-// Weights live on the server; they come back with every score.
+// Preset weights live on the server; they come back with every score.
 export const RUBRIC_PRESETS: { id: RubricPreset; label: string }[] = [
     { id: 'general', label: 'Umum (seimbang)' },
     { id: 'code', label: 'Kode (utamakan ketepatan)' },
     { id: 'explain', label: 'Penjelasan (utamakan kejelasan)' },
+    { id: 'custom', label: 'Atur bobot sendiri' },
 ];
+
+export const CRITERIA = [
+    'correctness',
+    'completeness',
+    'instruction_following',
+    'clarity',
+] as const;
 
 export const CRITERION_LABELS: Record<string, string> = {
     correctness: 'Ketepatan',
@@ -38,6 +36,16 @@ export const CRITERION_LABELS: Record<string, string> = {
     instruction_following: 'Ikut instruksi',
     clarity: 'Kejelasan',
 };
+
+export const DEFAULT_CUSTOM_WEIGHTS: Record<string, number> = {
+    correctness: 40,
+    completeness: 25,
+    instruction_following: 20,
+    clarity: 15,
+};
+
+/** Share of the final score that comes from the code checks, matching the server. */
+export const CHECKS_SHARE = 40;
 
 export function compareKey(provider: string, model: string): string {
     return `${provider}::${model}`;
@@ -65,10 +73,25 @@ export function formatLatency(ms: number | null): string {
     return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} dtk`;
 }
 
-export function formatTokens(usage: CompareResult['usage']): string {
+export function formatTokens(usage: CompareAnswer['usage'] | null): string {
     if (!usage || (usage.input === null && usage.output === null))
         return '— token';
     const part = (n: number | null) =>
         n === null ? '?' : n.toLocaleString('id-ID');
     return `${part(usage.input)} masuk · ${part(usage.output)} keluar`;
+}
+
+export function formatCost(usd: number | null): string {
+    if (usd === null) return '';
+    return usd < 0.01 ? `≈ $${usd.toFixed(4)}` : `≈ $${usd.toFixed(2)}`;
+}
+
+export function formatDate(iso: string | null): string {
+    if (!iso) return '';
+    return new Date(iso).toLocaleString('id-ID', {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+    });
 }
