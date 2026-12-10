@@ -9,7 +9,9 @@ Klien lain juga bisa mengirim pertanyaan langsung ke Laravel melalui `POST /api/
 | **Login dan registrasi** | [Login.vue](resources/js/pages/Auth/Login.vue), [Register.vue](resources/js/pages/Auth/Register.vue), [AuthController.php](app/Http/Controllers/AuthController.php), [User.php](app/Models/User.php), [web.php](routes/web.php) | Login membuka akses ke `/projects`. Model User juga menjadi pemilik token API. |
 | **Manajemen proyek** | [Projects.php](app/Services/AgentIde/Projects.php), [Projects.vue](resources/js/pages/Projects.vue), [2026_12_08_000000_create_project_members_table.php](database/migrations/2026_12_08_000000_create_project_members_table.php), [web.php](routes/web.php) | Setelah login, pengguna memilih atau membuat proyek di `/projects` sebelum masuk `/ide`. Proyek baru dibuat sebagai folder di `project-workspaces/` ditambah repo Git dan baris `workspaces`. Proyek bisa diubah nama, dihapus, dan dibagikan ke pengguna lain via email. Role `owner` bisa mengedit dan mengelola anggota; `member` memiliki akses penuh ke IDE. Gate `accessibleWorkspace` di `Projects.php` melindungi semua endpoint IDE. |
 | **Situs proyek** | [SiteController.php](app/Http/Controllers/SiteController.php), [Projects.php](app/Services/AgentIde/Projects.php), [web.php](routes/web.php) | Setiap proyek disajikan sebagai situs di `/site/{id}/`: `index.php` dijalankan dalam proses Laravel, file statis disajikan langsung. Proyek baru otomatis berisi `index.php` starter. Akses memakai gate owner/member yang sama dengan IDE. |
-| **Halaman IDE** | [AgentIdeController.php](app/Http/Controllers/AgentIdeController.php), [AgentIdeApp.vue](resources/js/pages/AgentIdeApp.vue), [useIdeState.ts](resources/js/composables/useIdeState.ts), [useIdeApi.ts](resources/js/composables/useIdeApi.ts) | Halaman menyatukan explorer, editor, chat, dan terminal. Panel berbagi status seperti tab aktif dan memakai klien HTTP IDE. |
+| **Halaman IDE** | [AgentIdeController.php](app/Http/Controllers/AgentIdeController.php), [AgentIdeApp.vue](resources/js/pages/AgentIdeApp.vue), [HeaderNav.vue](resources/js/components/agent-ide/HeaderNav.vue), [useIdeState.ts](resources/js/composables/useIdeState.ts), [useIdeApi.ts](resources/js/composables/useIdeApi.ts) | Halaman menyatukan explorer, Git, editor, chat, terminal, dan linter. Panel Explorer/Git (`Ctrl+B` / `Ctrl+Shift+G`) dan Chat (`Alt+A`) dapat di-toggle dari navbar maupun header panel. |
+| **Interaksi Git IDE** | [GitPanel.vue](resources/js/components/agent-ide/GitPanel.vue), [GitController.php](app/Http/Controllers/Api/AgentIde/GitController.php), [GitService.php](app/Services/AgentIde/GitService.php), [IdeGitTest.php](tests/Feature/IdeGitTest.php) | Pengguna dapat inisialisasi repo, melihat status/diff, stage/unstage, discard, commit, melihat riwayat commit, serta membuat atau berpindah branch langsung pada workspace proyek. |
+| **Linter kode IDE** | [LintController.php](app/Http/Controllers/Api/AgentIde/LintController.php), [LintService.php](app/Services/AgentIde/LintService.php), [TerminalDrawer.vue](resources/js/components/agent-ide/TerminalDrawer.vue), [EditorPane.vue](resources/js/components/agent-ide/EditorPane.vue), [IdeLintTest.php](tests/Feature/IdeLintTest.php) | Memeriksa file atau seluruh proyek memakai PHPStan (`php -l` + PHPStan), ESLint, Stylelint, dan HTMLHint. Hasil tampil sebagai marker squiggly di Monaco Editor serta daftar clickable di tab Problems. |
 | **Kelola file** | [SidebarExplorer.vue](resources/js/components/agent-ide/SidebarExplorer.vue), [TreeNode.vue](resources/js/components/agent-ide/TreeNode.vue), [FileController.php](app/Http/Controllers/Api/AgentIde/FileController.php), [FileExplorerService.php](app/Services/AgentIde/FileExplorerService.php) | Explorer menampilkan pohon file. File yang dibuka masuk ke editor. Operasi buat, unggah, ubah nama, dan hapus melewati FileController. |
 | **Edit dan tinjau perubahan** | [EditorPane.vue](resources/js/components/agent-ide/EditorPane.vue), [DiffViewer.vue](resources/js/components/agent-ide/DiffViewer.vue), [ChatPanel.vue](resources/js/components/agent-ide/ChatPanel.vue), [FileController.php](app/Http/Controllers/Api/AgentIde/FileController.php) | Editor membuka dan menyimpan isi file. Usulan kode dari chat dapat dibandingkan dengan isi lama sebelum diterapkan. |
 | **Chat asisten di IDE** | [ChatPanel.vue](resources/js/components/agent-ide/ChatPanel.vue), [ChatController.php](app/Http/Controllers/Api/AgentIde/ChatController.php), [AgentContextBuilder.php](app/Services/AgentIde/AgentContextBuilder.php), [LlmProviderService.php](app/Services/AgentIde/LlmProviderService.php), [AgentResponseFormatter.php](app/Services/AgentIde/AgentResponseFormatter.php), [FallbackAgentResponder.php](app/Services/AgentIde/FallbackAgentResponder.php) | Panel mengirim prompt dan konteks editor ke `/ide/api/agent/prompt`. Controller memilih provider atau respons cadangan, lalu menyimpan percakapan. |
@@ -122,14 +124,28 @@ Kluster ini menyajikan setiap proyek sebagai situs di `/site/{id}/`. `index.php`
 - [database/migrations/2026_10_19_000000_add_user_id_to_chat_sessions_table.php](database/migrations/2026_10_19_000000_add_user_id_to_chat_sessions_table.php)
 - [tests/Feature/ChatStorageTest.php](tests/Feature/ChatStorageTest.php)
 
-### Terminal dan eksekusi kode
+### Terminal, eksekusi kode, dan linter
 
 - [resources/js/components/agent-ide/TerminalDrawer.vue](resources/js/components/agent-ide/TerminalDrawer.vue)
 - [app/Http/Controllers/Api/AgentIde/TerminalController.php](app/Http/Controllers/Api/AgentIde/TerminalController.php)
 - [app/Services/AgentIde/TerminalService.php](app/Services/AgentIde/TerminalService.php)
 - [app/Http/Controllers/Api/AgentIde/KernelController.php](app/Http/Controllers/Api/AgentIde/KernelController.php)
 - [app/Services/AgentIde/KernelRunnerService.php](app/Services/AgentIde/KernelRunnerService.php)
+- [app/Http/Controllers/Api/AgentIde/LintController.php](app/Http/Controllers/Api/AgentIde/LintController.php)
+- [app/Services/AgentIde/LintService.php](app/Services/AgentIde/LintService.php)
+- [resources/linters/phpstan-ide.neon](resources/linters/phpstan-ide.neon)
+- [resources/linters/eslint.config.mjs](resources/linters/eslint.config.mjs)
+- [resources/linters/.stylelintrc.json](resources/linters/.stylelintrc.json)
+- [resources/linters/.htmlhintrc](resources/linters/.htmlhintrc)
 - [tests/Feature/AgentIdeKernelTest.php](tests/Feature/AgentIdeKernelTest.php)
+- [tests/Feature/IdeLintTest.php](tests/Feature/IdeLintTest.php)
+
+### Interaksi Git IDE
+
+- [resources/js/components/agent-ide/GitPanel.vue](resources/js/components/agent-ide/GitPanel.vue)
+- [app/Http/Controllers/Api/AgentIde/GitController.php](app/Http/Controllers/Api/AgentIde/GitController.php)
+- [app/Services/AgentIde/GitService.php](app/Services/AgentIde/GitService.php)
+- [tests/Feature/IdeGitTest.php](tests/Feature/IdeGitTest.php)
 
 ### API chat bertoken dan log penggunaan
 

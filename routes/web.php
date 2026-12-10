@@ -13,7 +13,9 @@ use App\Http\Controllers\SiteController;
 use App\Http\Controllers\Api\AgentIde\ChatController;
 use App\Http\Controllers\Api\AgentIde\ChatSessionController;
 use App\Http\Controllers\Api\AgentIde\FileController;
+use App\Http\Controllers\Api\AgentIde\GitController;
 use App\Http\Controllers\Api\AgentIde\KernelController;
+use App\Http\Controllers\Api\AgentIde\LintController;
 use App\Http\Controllers\Api\AgentIde\TerminalController;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
@@ -77,6 +79,23 @@ Route::middleware('auth')->group(function () {
 
             Route::post('/terminal/execute', [\App\Http\Controllers\Api\AgentIde\TerminalController::class, 'execute'])->name('terminal.execute');
             Route::post('/terminal/session', [TerminalController::class, 'createSession'])->name('terminal.session');
+
+            Route::prefix('git')->name('git.')->group(function () {
+                Route::get('/status', [GitController::class, 'status'])->name('status');
+                Route::post('/init', [GitController::class, 'init'])->name('init');
+                Route::post('/stage', [GitController::class, 'stage'])->name('stage');
+                Route::post('/unstage', [GitController::class, 'unstage'])->name('unstage');
+                Route::post('/discard', [GitController::class, 'discard'])->name('discard');
+                Route::post('/commit', [GitController::class, 'commit'])->name('commit');
+                Route::post('/diff', [GitController::class, 'diff'])->name('diff');
+                Route::post('/branch', [GitController::class, 'branch'])->name('branch');
+            });
+
+            Route::prefix('lint')->name('lint.')->group(function () {
+                Route::get('/tools', [LintController::class, 'tools'])->name('tools');
+                Route::post('/file', [LintController::class, 'file'])->name('file');
+                Route::post('/project', [LintController::class, 'project'])->name('project');
+            });
         });
     });
 });

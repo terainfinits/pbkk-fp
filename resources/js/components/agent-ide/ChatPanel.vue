@@ -12,7 +12,10 @@ const props = defineProps<{
     startAgent: (text: string, options: AgentStartOptions) => Promise<boolean>;
 }>();
 
-const ide = inject<{ openSettings?: () => void } | undefined>('ide', undefined);
+const ide = inject<{
+    openSettings?: () => void;
+    state?: { toggleChat?: () => void };
+} | undefined>('ide', undefined);
 const prompt = ref('');
 
 type ProviderConfig = {
@@ -206,12 +209,12 @@ async function submit() {
             </div>
             <button
                 type="button"
-                title="Atur API Keys"
-                class="inline-flex items-center gap-1 rounded border border-slate-700/70 bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 transition hover:border-indigo-500/40 hover:text-indigo-200"
-                @click="ide?.openSettings?.()"
+                title="Sembunyikan panel Coding Agent (Alt+A)"
+                aria-label="Sembunyikan panel Coding Agent"
+                class="inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
+                @click="ide?.state?.toggleChat?.()"
             >
-                <i class="fa-solid fa-key text-[9px] text-amber-400"></i>
-                <span>API Keys</span>
+                <i class="fa-solid fa-xmark text-xs"></i>
             </button>
         </header>
 

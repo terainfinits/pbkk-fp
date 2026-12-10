@@ -98,6 +98,8 @@ function iconFor(ext: string, name: string) {
         :level="level + 1"
         @select="(p) => emit('select', p)"
         @target="(p) => emit('target', p)"
+        @rename="(p) => emit('rename', p)"
+        @delete="(p, isDir) => emit('delete', p, isDir)"
       />
     </div>
   </div>
