@@ -27,6 +27,7 @@ class AgentIdeController extends Controller
                 'codeRun' => route('ide.api.code.run'),
                 'agentPrompt' => route('ide.api.agent.prompt'),
                 'compareRun' => route('ide.api.compare.run'),
+                'compareJudge' => route('ide.api.compare.judge'),
                 'chats' => route('ide.api.chats.index'),
                 'terminalExecute' => route('ide.api.terminal.execute'),
             ],

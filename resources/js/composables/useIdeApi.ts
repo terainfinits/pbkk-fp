@@ -18,6 +18,7 @@ export interface IdeRoutes {
   codeRun: string;
   agentPrompt: string;
   compareRun?: string;
+  compareJudge?: string;
   chats?: string;
   terminalExecute: string;
   terminalSession: string;
@@ -46,6 +47,7 @@ export const defaultRoutes: IdeRoutes = {
   codeRun: '/ide/api/code/run',
   agentPrompt: '/ide/api/agent/prompt',
   compareRun: '/ide/api/compare/run',
+  compareJudge: '/ide/api/compare/judge',
   chats: '/ide/api/chats',
   terminalExecute: '/ide/api/terminal/execute',
   terminalSession: '/ide/api/terminal/session',
@@ -117,6 +119,33 @@ export interface CompareRunResponse {
   error?: string | null;
   latencyMs?: number;
   usage?: { input: number | null; output: number | null };
+}
+
+export interface CompareJudgePayload {
+  prompt: string;
+  preset: string;
+  judge: { provider: string; model: string; apiKey: string };
+  answers: { id: string; text: string; latencyMs: number | null }[];
+}
+
+/** One answer's score from the judge; `score` is a weighted total out of 100. */
+export interface CompareJudgeResult {
+  id: string;
+  score: number;
+  rank: number;
+  lowConfidence: boolean;
+  summary: string;
+  criteria: Record<string, { score: number; weight: number; evidence: string }>;
+}
+
+export interface CompareJudgeResponse {
+  success: boolean;
+  error?: string;
+  judge?: { provider: string; model: string };
+  preset?: string;
+  passes?: number;
+  bestId?: string | null;
+  results?: CompareJudgeResult[];
 }
 
 export interface LintResponse {
@@ -238,6 +267,8 @@ export function createIdeApi(routes: IdeRoutes, project = 'ide') {
     }) => post(scope(routes.agentPrompt), payload),
     compareRun: (payload: CompareRunPayload) =>
       post<CompareRunResponse>(scope(routes.compareRun || defaultRoutes.compareRun!), payload),
+    compareJudge: (payload: CompareJudgePayload) =>
+      post<CompareJudgeResponse>(scope(routes.compareJudge || defaultRoutes.compareJudge!), payload),
     fetchChatSessions: (search = '') =>
       get(scope(`${chatsEndpoint}${search ? `?search=${encodeURIComponent(search)}` : ''}`)),
     createChatSession: (title?: string, provider?: string, model?: string) =>
