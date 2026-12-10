@@ -45,3 +45,17 @@ test('code runner executes php code in kernel', function () {
 
     expect($response->json('stdout'))->toContain('Antigravity PHP Kernel Test');
 });
+
+test('code runner rejects unsupported languages before execution', function () {
+    $this->postJson(route('ide.api.code.run'), [
+        'code' => 'echo "wrong runtime";',
+        'language' => 'ruby',
+    ])->assertUnprocessable()->assertJsonValidationErrors('language');
+});
+
+test('code runner rejects code larger than one mebibyte', function () {
+    $this->postJson(route('ide.api.code.run'), [
+        'code' => str_repeat('x', 1048577),
+        'language' => 'php',
+    ])->assertUnprocessable()->assertJsonValidationErrors('code');
+});

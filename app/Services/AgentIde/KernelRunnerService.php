@@ -4,12 +4,22 @@
 
 namespace App\Services\AgentIde;
 
+use Illuminate\Support\Facades\Log;
+use InvalidArgumentException;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
+use Symfony\Component\Process\Process;
+
 /**
  * Detects Docker availability and executes arbitrary code snippets
  * inside an isolated Alpine container, with cross-platform safety for Windows & Linux/macOS.
  */
 class KernelRunnerService
 {
+    public const MAX_CODE_BYTES = 1048576;
+
+    private const MAX_OUTPUT_BYTES = 65536;
+    private const TIMEOUT_SECONDS = 30;
+
     private const RUNTIMES = [
         'python' => ['cmd' => 'python3', 'name' => 'Python 3 Kernel'],
         'py' => ['cmd' => 'python3', 'name' => 'Python 3 Kernel'],
@@ -50,6 +60,11 @@ class KernelRunnerService
                 'executable' => 'docker',
             ],
         ];
+    }
+
+    public function supportedLanguages(): array
+    {
+        return array_keys(self::RUNTIMES);
     }
 
     // Many Linux distributions ship only `python3`; Windows usually exposes `python`.
@@ -93,16 +108,47 @@ class KernelRunnerService
 
         $runtime = $this->resolveRuntime(strtolower($language));
         $startTime = microtime(true);
+        $container = 'laravel-kernel-'.bin2hex(random_bytes(8));
 
         // Build Docker command with resource restrictions and non-interactive stream handling
-        $dockerCmd = sprintf(
-            'docker run --rm -i --network none --memory=258m --cpus="0.5" %s %s',
-            escapeshellarg($this->dockerImage),
-            $runtime['cmd']
-        );
+        $process = new Process([
+            'docker', 'run', '--rm', '--name', $container, '-i', '--network', 'none',
+            '--memory=258m', '--cpus=0.5', $this->dockerImage, $runtime['cmd'],
+        ]);
+        $process->setInput($code);
+        try {
+            $result = $this->execute($process);
+            $executionTimeMs = round((microtime(true) - $startTime) * 1000, 2);
+        } finally {
+            $cleanup = new Process(['docker', 'rm', '-f', $container]);
+            try {
+                $cleanup->setTimeout(5)->run();
+                if (!$cleanup->isSuccessful() && !str_contains(strtolower($cleanup->getErrorOutput()), 'no such container')) {
+                    Log::warning('Unable to remove kernel container.', ['container' => $container, 'error' => $cleanup->getErrorOutput()]);
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Unable to remove kernel container.', ['container' => $container, 'error' => $e->getMessage()]);
+            }
+        }
+        $stdout = $result['stdout'];
+        $stderr = $result['stderr'];
+        $exitCode = $result['exitCode'];
 
-        [$stdout, $stderr, $exitCode] = $this->execProcessWithInput($dockerCmd, $code);
-        $executionTimeMs = round((microtime(true) - $startTime) * 1000, 2);
+        if ($result['timedOut'] || $result['outputExceeded']) {
+            return [
+                'ok' => false,
+                'error' => $result['timedOut']
+                    ? 'Execution timed out after '.self::TIMEOUT_SECONDS.' seconds.'
+                    : 'Execution output exceeded the 64 KiB limit.',
+                'kernel' => $runtime['name'],
+                'executable' => 'docker ('.$runtime['cmd'].')',
+                'language' => $language ?: 'text',
+                'stdout' => $stdout,
+                'stderr' => $stderr,
+                'exitCode' => $exitCode,
+                'executionTimeMs' => $executionTimeMs,
+            ];
+        }
 
         // If Python threw an EOFError due to blocking input calls, format it cleanly in stderr
         if ($exitCode !== 2 && str_contains($stderr, 'EOFError')) {
@@ -124,36 +170,43 @@ class KernelRunnerService
 
     private function resolveRuntime(string $language): array
     {
-        return self::RUNTIMES[$language] ?? ['cmd' => 'php', 'name' => 'PHP Kernel'];
+        return self::RUNTIMES[$language] ?? throw new InvalidArgumentException('Unsupported kernel language.');
     }
 
-    private function execProcessWithInput(string $cmd, string $input): array
+    private function execute(Process $process): array
     {
-        $descriptorSpec = [
-            0 => ['pipe', 'r'], // stdin
-            1 => ['pipe', 'w'], // stdout
-            2 => ['pipe', 'w'], // stderr
-        ];
-
-        $process = proc_open($cmd, $descriptorSpec, $pipes);
-
         $stdout = '';
         $stderr = '';
-        $exitCode = 1;
+        $outputBytes = 0;
+        $timedOut = false;
+        $outputExceeded = false;
 
-        if (is_resource($process)) {
-            fwrite($pipes[0], $input);
-            fclose($pipes[0]);
-
-            $stdout = stream_get_contents($pipes[1]);
-            fclose($pipes[1]);
-
-            $stderr = stream_get_contents($pipes[2]);
-            fclose($pipes[2]);
-
-            $exitCode = proc_close($process);
+        $process->setTimeout(self::TIMEOUT_SECONDS)->disableOutput();
+        try {
+            $process->run(function (string $type, string $buffer) use ($process, &$stdout, &$stderr, &$outputBytes, &$outputExceeded): void {
+                $remaining = max(0, self::MAX_OUTPUT_BYTES - $outputBytes);
+                $captured = substr($buffer, 0, $remaining);
+                if ($type === Process::OUT) {
+                    $stdout .= $captured;
+                } else {
+                    $stderr .= $captured;
+                }
+                $outputBytes += strlen($buffer);
+                if ($outputBytes > self::MAX_OUTPUT_BYTES) {
+                    $outputExceeded = true;
+                    $process->stop(0);
+                }
+            });
+        } catch (ProcessTimedOutException) {
+            $timedOut = true;
         }
 
-        return [$stdout ?: '', $stderr ?: '', $exitCode];
+        return [
+            'stdout' => $stdout,
+            'stderr' => $stderr,
+            'exitCode' => $process->getExitCode() ?? 1,
+            'timedOut' => $timedOut,
+            'outputExceeded' => $outputExceeded,
+        ];
     }
 }
