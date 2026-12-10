@@ -17,6 +17,7 @@ export interface IdeRoutes {
   kernels: string;
   codeRun: string;
   agentPrompt: string;
+  compareRun?: string;
   chats?: string;
   terminalExecute: string;
   terminalSession: string;
@@ -44,6 +45,7 @@ export const defaultRoutes: IdeRoutes = {
   kernels: '/ide/api/kernels',
   codeRun: '/ide/api/code/run',
   agentPrompt: '/ide/api/agent/prompt',
+  compareRun: '/ide/api/compare/run',
   chats: '/ide/api/chats',
   terminalExecute: '/ide/api/terminal/execute',
   terminalSession: '/ide/api/terminal/session',
@@ -97,6 +99,24 @@ export interface GitDiffResponse {
   language: string;
   isNew: boolean;
   error?: string;
+}
+
+export interface CompareRunPayload {
+  provider: string;
+  model: string;
+  apiKey: string;
+  prompt: string;
+}
+
+/** One model's answer in compare mode. */
+export interface CompareRunResponse {
+  success: boolean;
+  provider?: string;
+  model?: string;
+  text?: string | null;
+  error?: string | null;
+  latencyMs?: number;
+  usage?: { input: number | null; output: number | null };
 }
 
 export interface LintResponse {
@@ -216,6 +236,8 @@ export function createIdeApi(routes: IdeRoutes, project = 'ide') {
       currentCode: string;
       sessionId?: number | null;
     }) => post(scope(routes.agentPrompt), payload),
+    compareRun: (payload: CompareRunPayload) =>
+      post<CompareRunResponse>(scope(routes.compareRun || defaultRoutes.compareRun!), payload),
     fetchChatSessions: (search = '') =>
       get(scope(`${chatsEndpoint}${search ? `?search=${encodeURIComponent(search)}` : ''}`)),
     createChatSession: (title?: string, provider?: string, model?: string) =>

@@ -15,6 +15,8 @@ class AgentIdeController extends Controller
         return Inertia::render('AgentIdeApp', [
             'projects' => app(\App\Services\AgentIde\Projects::class)->listing(),
             'owner' => request()->user()->id,
+            // Lets compare mode include Senopati when the browser has no key for it.
+            'senopatiConfigured' => filled(config('services.senopati.api_key')),
             'routes' => [
                 'tree' => route('ide.api.tree'),
                 'fileRead' => route('ide.api.file.read'),
@@ -24,6 +26,7 @@ class AgentIdeController extends Controller
                 'kernels' => route('ide.api.kernels'),
                 'codeRun' => route('ide.api.code.run'),
                 'agentPrompt' => route('ide.api.agent.prompt'),
+                'compareRun' => route('ide.api.compare.run'),
                 'chats' => route('ide.api.chats.index'),
                 'terminalExecute' => route('ide.api.terminal.execute'),
             ],
