@@ -5,6 +5,7 @@
 namespace App\Services\AgentIde;
 
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -15,7 +16,10 @@ use Illuminate\Support\Facades\Http;
 class LlmProviderService
 {
     /**
-     * @return array{success: bool, text?: string, error?: string, network_error?: bool}
+     * `usage` holds the token counts the provider reported; either side is
+     * null when the provider did not send it.
+     *
+     * @return array{success: bool, text?: string, usage?: array{input: ?int, output: ?int}, error?: string, network_error?: bool}
      */
     public function dispatch(string $provider, string $model, string $apiKey, string $systemContext, string $prompt, array $history = []): array
     {
@@ -45,7 +49,7 @@ class LlmProviderService
         if ($response->successful()) {
             $text = $response->json('candidates.0.content.parts.0.text', '');
             return $text !== ''
-                ? ['success' => true, 'text' => $text]
+                ? ['success' => true, 'text' => $text, 'usage' => $this->usage($response, 'usageMetadata.promptTokenCount', 'usageMetadata.candidatesTokenCount')]
                 : ['success' => false, 'error' => 'Gemini API returned an empty text response.'];
         }
 
@@ -66,7 +70,7 @@ class LlmProviderService
         ]);
 
         if ($response->successful()) {
-            return ['success' => true, 'text' => $response->json('content.0.text', '')];
+            return ['success' => true, 'text' => $response->json('content.0.text', ''), 'usage' => $this->usage($response, 'usage.input_tokens', 'usage.output_tokens')];
         }
 
         return ['success' => false, 'error' => "Claude API Error ({$response->status()}): " . $this->extractError($response)];
@@ -87,7 +91,7 @@ class LlmProviderService
         ]);
 
         if ($response->successful()) {
-            return ['success' => true, 'text' => $response->json('choices.0.message.content', '')];
+            return ['success' => true, 'text' => $response->json('choices.0.message.content', ''), 'usage' => $this->openAiUsage($response)];
         }
 
         return ['success' => false, 'error' => "Kimi API Error ({$response->status()}): " . $this->extractError($response)];
@@ -112,7 +116,7 @@ class LlmProviderService
         ]);
 
         if ($response->successful()) {
-            return ['success' => true, 'text' => $response->json('choices.0.message.content', '')];
+            return ['success' => true, 'text' => $response->json('choices.0.message.content', ''), 'usage' => $this->openAiUsage($response)];
         }
 
         return ['success' => false, 'error' => ucfirst($provider) . " API Error ({$response->status()}): " . $this->extractError($response)];
@@ -139,7 +143,7 @@ class LlmProviderService
             if ($response->successful()) {
                 $text = $response->json('message.content') ?? $response->json('response') ?? $response->json('choices.0.message.content') ?? '';
                 return $text !== ''
-                    ? ['success' => true, 'text' => $text]
+                    ? ['success' => true, 'text' => $text, 'usage' => $this->usage($response, 'prompt_eval_count', 'eval_count')]
                     : ['success' => false, 'error' => 'Ollama Cloud API returned an empty text response.'];
             }
 
@@ -156,7 +160,7 @@ class LlmProviderService
         if ($localResponse->successful()) {
             $text = $localResponse->json('message.content') ?? $localResponse->json('response') ?? '';
             if ($text !== '') {
-                return ['success' => true, 'text' => $text];
+                return ['success' => true, 'text' => $text, 'usage' => $this->usage($localResponse, 'prompt_eval_count', 'eval_count')];
             }
         }
 
@@ -205,11 +209,32 @@ class LlmProviderService
         if ($response->successful()) {
             $text = $response->json('choices.0.message.content', '');
             return $text !== ''
-                ? ['success' => true, 'text' => $text]
+                ? ['success' => true, 'text' => $text, 'usage' => $this->openAiUsage($response)]
                 : ['success' => false, 'error' => 'Senopati API returned an empty text response.'];
         }
 
         return ['success' => false, 'error' => "Senopati API Error ({$response->status()}): " . $this->extractError($response)];
+    }
+
+    /**
+     * @return array{input: ?int, output: ?int}
+     */
+    private function openAiUsage(Response $response): array
+    {
+        return $this->usage($response, 'usage.prompt_tokens', 'usage.completion_tokens');
+    }
+
+    /**
+     * @return array{input: ?int, output: ?int}
+     */
+    private function usage(Response $response, string $inputPath, string $outputPath): array
+    {
+        $count = static fn (mixed $value): ?int => is_numeric($value) ? max(0, (int) $value) : null;
+
+        return [
+            'input' => $count($response->json($inputPath)),
+            'output' => $count($response->json($outputPath)),
+        ];
     }
 
     private function extractError($response): string
