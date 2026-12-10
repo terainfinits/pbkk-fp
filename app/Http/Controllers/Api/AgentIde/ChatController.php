@@ -7,18 +7,20 @@
 namespace App\Http\Controllers\Api\AgentIde;
 
 use App\Http\Controllers\Controller;
-use App\Models\ChatMessage;
 use App\Models\ChatSession;
 use App\Services\AgentIde\AgentContextBuilder;
 use App\Services\AgentIde\AgentResponseFormatter;
 use App\Services\AgentIde\FallbackAgentResponder;
 use App\Services\AgentIde\LlmProviderService;
+use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class ChatController extends Controller
 {
+    private const MAX_CURRENT_CODE_BYTES = 1048576;
+
     public function __construct(
         private AgentContextBuilder $contextBuilder,
         private LlmProviderService $llm,
@@ -36,15 +38,51 @@ class ChatController extends Controller
     {
         // PHP on Windows counts time spent waiting for the provider as execution time.
         set_time_limit(150);
-        $provider = $request->input('provider', 'ollama_cloud');
-        $model = $request->input('model', 'kimi-k2.7-code');
-        $prompt = $request->input('prompt', '');
-        $apiKey = $request->input('apiKey', '');
-        $targetDirectory = $request->input('targetDirectory', '');
-        $targetFile = $request->input('targetFile', '');
-        $currentCode = $request->input('currentCode', '');
-        $history = $request->input('history', []);
-        $sessionId = $request->input('sessionId') ?: $request->input('session_id');
+        $validated = $request->validate([
+            'provider' => ['sometimes', 'nullable', 'string', 'max:80'],
+            'model' => ['sometimes', 'nullable', 'string', 'max:200'],
+            'apiKey' => ['sometimes', 'nullable', 'string', 'max:4096'],
+            'prompt' => ['required', 'string', 'max:20000'],
+            'targetDirectory' => ['sometimes', 'nullable', 'string', 'max:1024'],
+            'targetFile' => ['sometimes', 'nullable', 'string', 'max:1024'],
+            'currentCode' => ['bail', 'sometimes', 'nullable', 'string', function (string $attribute, mixed $value, Closure $fail): void {
+                if (is_string($value) && strlen($value) > self::MAX_CURRENT_CODE_BYTES) {
+                    $fail('Current code must not exceed 1 MiB.');
+                }
+            }],
+            'history' => ['bail', 'sometimes', 'array', 'max:20', function (string $attribute, mixed $value, Closure $fail): void {
+                if (!is_array($value)) {
+                    return;
+                }
+                $encoded = json_encode($value, JSON_INVALID_UTF8_SUBSTITUTE);
+                if ($encoded === false || strlen($encoded) > 163840) {
+                    $fail('Ukuran total riwayat chat maksimal 160 KiB.');
+                    return;
+                }
+                foreach ($value as $message) {
+                    if (!is_array($message)
+                        || !is_string($message['role'] ?? null)
+                        || mb_strlen($message['role']) > 40
+                        || !is_string($message['content'] ?? null)
+                        || mb_strlen($message['content']) > 8000) {
+                        $fail('Riwayat harus berisi pesan dengan role dan isi teks; isi maksimal 8.000 karakter.');
+                        return;
+                    }
+                }
+            }],
+            'sessionId' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'session_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+        ]);
+
+        $provider = $validated['provider'] ?? 'ollama_cloud';
+        $model = $validated['model'] ?? 'kimi-k2.7-code';
+        $prompt = $validated['prompt'];
+        $apiKey = $validated['apiKey'] ?? '';
+        $targetDirectory = $validated['targetDirectory'] ?? '';
+        $targetFile = $validated['targetFile'] ?? '';
+        $currentCode = $validated['currentCode'] ?? '';
+        $history = $validated['history'] ?? [];
+        $sessionId = $validated['sessionId'] ?? $validated['session_id'] ?? null;
 
         if (empty(trim($prompt))) {
             return response()->json(['success' => false, 'error' => 'Prompt cannot be empty'], 400);
@@ -145,7 +183,7 @@ class ChatController extends Controller
 
             return response()->json([
                 'success' => false,
-                'error' => 'Agent processing exception: ' . $e->getMessage(),
+                'error' => 'Agent processing failed. Please try again.',
             ], 500);
         }
     }
