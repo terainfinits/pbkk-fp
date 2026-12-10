@@ -17,34 +17,40 @@ class LlmProviderService
 {
     /**
      * `usage` holds the token counts the provider reported; either side is
-     * null when the provider did not send it.
+     * null when the provider did not send it. `$temperature` overrides each
+     * provider's default sampling temperature (null keeps the default).
      *
      * @return array{success: bool, text?: string, usage?: array{input: ?int, output: ?int}, error?: string, network_error?: bool}
      */
-    public function dispatch(string $provider, string $model, string $apiKey, string $systemContext, string $prompt, array $history = []): array
+    public function dispatch(string $provider, string $model, string $apiKey, string $systemContext, string $prompt, array $history = [], ?float $temperature = null): array
     {
         return match (strtolower($provider)) {
-            'gemini' => $this->callGemini($model, $apiKey, $systemContext, $prompt),
-            'claude' => $this->callClaude($model, $apiKey, $systemContext, $prompt),
-            'moonshot', 'kimi' => $this->callMoonshot($model, $apiKey, $systemContext, $prompt),
-            'gpt', 'openai', 'deepseek' => $this->callOpenAiCompatible($provider, $model, $apiKey, $systemContext, $prompt),
-            'ollama', 'ollama_cloud', 'ollama-cloud', 'ollamacloud' => $this->callOllama($model, $apiKey, $systemContext, $prompt),
-            'senopati' => $this->callSenopati($model, $apiKey, $systemContext, $prompt),
+            'gemini' => $this->callGemini($model, $apiKey, $systemContext, $prompt, $temperature),
+            'claude' => $this->callClaude($model, $apiKey, $systemContext, $prompt, $temperature),
+            'moonshot', 'kimi' => $this->callMoonshot($model, $apiKey, $systemContext, $prompt, $temperature),
+            'gpt', 'openai', 'deepseek' => $this->callOpenAiCompatible($provider, $model, $apiKey, $systemContext, $prompt, $temperature),
+            'ollama', 'ollama_cloud', 'ollama-cloud', 'ollamacloud' => $this->callOllama($model, $apiKey, $systemContext, $prompt, $temperature),
+            'senopati' => $this->callSenopati($model, $apiKey, $systemContext, $prompt, $temperature),
             default => ['success' => false, 'error' => "Unknown provider: {$provider}"],
         };
     }
 
-    private function callGemini(string $model, string $apiKey, string $systemContext, string $prompt): array
+    private function callGemini(string $model, string $apiKey, string $systemContext, string $prompt, ?float $temperature = null): array
     {
         $effectiveModel = $model ?: 'gemini-3.6-flash';
         $url = "https://generativelanguage.googleapis.com/v1beta/models/{$effectiveModel}:generateContent?key={$apiKey}";
 
-        $response = Http::timeout(60)->post($url, [
+        $payload = [
             'contents' => [[
                 'role' => 'user',
                 'parts' => [['text' => $systemContext . "\n\nUser Request: " . $prompt]],
             ]],
-        ]);
+        ];
+        if ($temperature !== null) {
+            $payload['generationConfig'] = ['temperature' => $temperature];
+        }
+
+        $response = Http::timeout(60)->post($url, $payload);
 
         if ($response->successful()) {
             $text = $response->json('candidates.0.content.parts.0.text', '');
@@ -56,18 +62,19 @@ class LlmProviderService
         return ['success' => false, 'error' => "Gemini API Error ({$response->status()}): " . $this->extractError($response)];
     }
 
-    private function callClaude(string $model, string $apiKey, string $systemContext, string $prompt): array
+    private function callClaude(string $model, string $apiKey, string $systemContext, string $prompt, ?float $temperature = null): array
     {
         $response = Http::withHeaders([
             'x-api-key' => $apiKey,
             'anthropic-version' => '2023-06-01',
             'content-type' => 'application/json',
-        ])->timeout(60)->post('https://api.anthropic.com/v1/messages', [
+        ])->timeout(60)->post('https://api.anthropic.com/v1/messages', array_filter([
             'model' => $model ?: 'claude-3-5-sonnet-20241022',
             'max_tokens' => 4096,
             'system' => $systemContext,
             'messages' => [['role' => 'user', 'content' => $prompt]],
-        ]);
+            'temperature' => $temperature,
+        ], fn ($value) => $value !== null));
 
         if ($response->successful()) {
             return ['success' => true, 'text' => $response->json('content.0.text', ''), 'usage' => $this->usage($response, 'usage.input_tokens', 'usage.output_tokens')];
@@ -76,7 +83,7 @@ class LlmProviderService
         return ['success' => false, 'error' => "Claude API Error ({$response->status()}): " . $this->extractError($response)];
     }
 
-    private function callMoonshot(string $model, string $apiKey, string $systemContext, string $prompt): array
+    private function callMoonshot(string $model, string $apiKey, string $systemContext, string $prompt, ?float $temperature = null): array
     {
         $response = Http::withHeaders([
             'Authorization' => 'Bearer ' . $apiKey,
@@ -87,7 +94,7 @@ class LlmProviderService
                 ['role' => 'system', 'content' => $systemContext],
                 ['role' => 'user', 'content' => $prompt],
             ],
-            'temperature' => 0.3,
+            'temperature' => $temperature ?? 0.3,
         ]);
 
         if ($response->successful()) {
@@ -97,23 +104,29 @@ class LlmProviderService
         return ['success' => false, 'error' => "Kimi API Error ({$response->status()}): " . $this->extractError($response)];
     }
 
-    private function callOpenAiCompatible(string $provider, string $model, string $apiKey, string $systemContext, string $prompt): array
+    private function callOpenAiCompatible(string $provider, string $model, string $apiKey, string $systemContext, string $prompt, ?float $temperature = null): array
     {
         $baseUrl = $provider === 'deepseek'
             ? 'https://api.deepseek.com/v1/chat/completions'
             : 'https://api.openai.com/v1/chat/completions';
 
-        $response = Http::withHeaders([
-            'Authorization' => 'Bearer ' . $apiKey,
-            'Content-Type' => 'application/json',
-        ])->timeout(60)->post($baseUrl, [
-            'model' => $model ?: 'gpt-4o',
+        $effectiveModel = $model ?: 'gpt-4o';
+        $payload = [
+            'model' => $effectiveModel,
             'messages' => [
                 ['role' => 'system', 'content' => $systemContext],
                 ['role' => 'user', 'content' => $prompt],
             ],
-            'temperature' => 0.3,
-        ]);
+        ];
+        // OpenAI reasoning models (o1, o3, o4-mini, gpt-5…) reject any temperature but the default.
+        if ($provider === 'deepseek' || !preg_match('/^(o\d|gpt-5)/i', $effectiveModel)) {
+            $payload['temperature'] = $temperature ?? 0.3;
+        }
+
+        $response = Http::withHeaders([
+            'Authorization' => 'Bearer ' . $apiKey,
+            'Content-Type' => 'application/json',
+        ])->timeout(60)->post($baseUrl, $payload);
 
         if ($response->successful()) {
             return ['success' => true, 'text' => $response->json('choices.0.message.content', ''), 'usage' => $this->openAiUsage($response)];
@@ -122,23 +135,23 @@ class LlmProviderService
         return ['success' => false, 'error' => ucfirst($provider) . " API Error ({$response->status()}): " . $this->extractError($response)];
     }
 
-    private function callOllama(string $model, string $apiKey, string $systemContext, string $prompt): array
+    private function callOllama(string $model, string $apiKey, string $systemContext, string $prompt, ?float $temperature = null): array
     {
         $effectiveModel = $model ?: 'kimi-k2.6';
         $messages = [
             ['role' => 'system', 'content' => $systemContext],
             ['role' => 'user', 'content' => $prompt],
         ];
+        $payload = ['model' => $effectiveModel, 'messages' => $messages, 'stream' => false];
+        if ($temperature !== null) {
+            $payload['options'] = ['temperature' => $temperature];
+        }
 
         if (!empty($apiKey)) {
             $response = Http::withHeaders([
                 'Authorization' => 'Bearer ' . $apiKey,
                 'Content-Type' => 'application/json',
-            ])->timeout(90)->post('https://ollama.com/api/chat', [
-                'model' => $effectiveModel,
-                'messages' => $messages,
-                'stream' => false,
-            ]);
+            ])->timeout(90)->post('https://ollama.com/api/chat', $payload);
 
             if ($response->successful()) {
                 $text = $response->json('message.content') ?? $response->json('response') ?? $response->json('choices.0.message.content') ?? '';
@@ -151,11 +164,7 @@ class LlmProviderService
         }
 
         // No API key: fall back to a local Ollama instance if one is running.
-        $localResponse = Http::timeout(60)->post('http://localhost:11434/api/chat', [
-            'model' => $effectiveModel,
-            'messages' => $messages,
-            'stream' => false,
-        ]);
+        $localResponse = Http::timeout(60)->post('http://localhost:11434/api/chat', $payload);
 
         if ($localResponse->successful()) {
             $text = $localResponse->json('message.content') ?? $localResponse->json('response') ?? '';
@@ -173,7 +182,7 @@ class LlmProviderService
      * Base URL configurable via env SENOPATI_BASE_URL (defaults to ITS gateway).
      * DNS may fail externally; env override allows private/proxy endpoints.
      */
-    private function callSenopati(string $model, string $apiKey, string $systemContext, string $prompt): array
+    private function callSenopati(string $model, string $apiKey, string $systemContext, string $prompt, ?float $temperature = null): array
     {
         $effectiveModel = $model ?: 'qwen3:14b';
         $baseUrl = config('services.senopati.base_url');
@@ -184,13 +193,14 @@ class LlmProviderService
             $response = Http::withHeaders([
                 'Authorization' => 'Bearer ' . $apiKey,
                 'Content-Type' => 'application/json',
-            ])->connectTimeout(10)->timeout(120)->post($endpoint, [
+            ])->connectTimeout(10)->timeout(120)->post($endpoint, array_filter([
                 'model' => $effectiveModel,
                 'messages' => [
                     ['role' => 'system', 'content' => $systemContext],
                     ['role' => 'user', 'content' => $prompt],
                 ],
-            ]);
+                'temperature' => $temperature,
+            ], fn ($value) => $value !== null));
         } catch (ConnectionException $e) {
             \Illuminate\Support\Facades\Log::warning('Senopati chat', [
                 'error' => \App\Services\SenopatiConnection::describe($e),

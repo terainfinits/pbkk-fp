@@ -48,7 +48,7 @@ class ModelComparisonService
             'provider' => $provider,
             'model' => $model,
             'text' => $success ? $text : null,
-            'error' => $success ? null : $this->cleanError($response['error'] ?? 'Provider mengembalikan jawaban kosong.', $apiKey),
+            'error' => $success ? null : self::cleanError($response['error'] ?? 'Provider mengembalikan jawaban kosong.', $apiKey),
             'latencyMs' => $latencyMs,
             'usage' => [
                 'input' => $response['usage']['input'] ?? null,
@@ -57,7 +57,8 @@ class ModelComparisonService
         ];
     }
 
-    private function cleanError(mixed $error, string $apiKey): string
+    /** Short, tag-free provider error with the caller's API key redacted. */
+    public static function cleanError(mixed $error, string $apiKey): string
     {
         $message = is_string($error) ? $error : (json_encode($error) ?: 'Provider error');
         if ($apiKey !== '') {
