@@ -116,6 +116,21 @@ onBeforeUnmount(() => {
     window.removeEventListener('ide:keys-updated', refreshKeys);
 });
 
+/** Lets compare mode hand a model over to normal mode. */
+function selectModel(provider: string, model: string) {
+    const cfg = providers.find((p) => p.id === provider);
+    if (!cfg) return;
+    selectedProvider.value = provider;
+    if (cfg.models.includes(model)) {
+        selectedModel.value = model;
+        useCustomModel.value = false;
+    } else {
+        customModel.value = model;
+        useCustomModel.value = true;
+    }
+}
+defineExpose({ selectModel });
+
 async function submit() {
     const text = prompt.value;
     if (props.blockedReason || missingApiKey.value || !text.trim()) return;

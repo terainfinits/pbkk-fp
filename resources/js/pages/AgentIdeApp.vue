@@ -159,6 +159,13 @@ watch(chatMode, (mode) => {
     }
 });
 
+// "Pakai di Normal" on a compare card: back to the agent with that model selected.
+const chatPanel = ref<InstanceType<typeof ChatPanel>>();
+function useModelInNormal(provider: string, model: string) {
+    chatMode.value = 'normal';
+    chatPanel.value?.selectModel(provider, model);
+}
+
 const isCreateOpen = ref(false);
 const createType = ref<'file' | 'folder'>('file');
 
@@ -278,6 +285,7 @@ onBeforeUnmount(() => {
                 "
             >
                 <ChatPanel
+                    ref="chatPanel"
                     v-model:mode="chatMode"
                     :blocked-reason="
                         harness?.blockedReason ?? 'Menyiapkan proyek…'
@@ -300,6 +308,7 @@ onBeforeUnmount(() => {
                         ><ComparePanel
                             :senopati-configured="props.senopatiConfigured"
                             class="min-h-0 flex-1"
+                            @use-model="useModelInNormal"
                     /></template>
                 </ChatPanel>
             </section>
