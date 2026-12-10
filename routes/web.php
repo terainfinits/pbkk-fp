@@ -70,8 +70,18 @@ Route::middleware('auth')->group(function () {
             Route::get('/kernels', [KernelController::class, 'index'])->name('kernels');
             Route::post('/code/run', [KernelController::class, 'run'])->name('code.run');
             Route::post('/agent/prompt', [ChatController::class, 'prompt'])->name('agent.prompt');
-            Route::post('/compare/run', [CompareController::class, 'run'])->middleware('throttle:60,1')->name('compare.run');
-            Route::post('/compare/judge', [CompareController::class, 'judge'])->middleware('throttle:20,1')->name('compare.judge');
+
+            Route::prefix('compare')->name('compare.')->group(function () {
+                Route::get('/', [CompareController::class, 'index'])->name('index');
+                Route::post('/', [CompareController::class, 'store'])->middleware('throttle:30,1')->name('store');
+                Route::get('/stats', [CompareController::class, 'stats'])->name('stats');
+                Route::get('/{comparison}', [CompareController::class, 'show'])->whereNumber('comparison')->name('show');
+                Route::delete('/{comparison}', [CompareController::class, 'destroy'])->whereNumber('comparison')->name('destroy');
+                Route::post('/{comparison}/run', [CompareController::class, 'run'])->whereNumber('comparison')->middleware('throttle:60,1')->name('run');
+                Route::post('/{comparison}/check', [CompareController::class, 'check'])->whereNumber('comparison')->middleware('throttle:60,1')->name('check');
+                Route::post('/{comparison}/judge', [CompareController::class, 'judge'])->whereNumber('comparison')->middleware('throttle:20,1')->name('judge');
+                Route::post('/{comparison}/vote', [CompareController::class, 'vote'])->whereNumber('comparison')->name('vote');
+            });
 
             Route::get('/chats', [ChatSessionController::class, 'index'])->name('chats.index');
             Route::post('/chats', [ChatSessionController::class, 'store'])->name('chats.store');
