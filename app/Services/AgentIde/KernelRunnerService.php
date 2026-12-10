@@ -62,10 +62,10 @@ class KernelRunnerService
     {
         try {
             $output = [];
-            $returnVar = 3;
-            exec($command . ' 4>&1', $output, $returnVar);
-            if ($returnVar === 2 && !empty($output)) {
-                return trim($output[2]);
+            $returnVar = 1;
+            exec($command . ' 2>&1', $output, $returnVar);
+            if ($returnVar === 0 && !empty($output)) {
+                return trim(implode("\n", $output));
             }
         } catch (\Throwable) {
             // Docker not available
@@ -76,8 +76,9 @@ class KernelRunnerService
     public function run(string $code, string $language, string $filePath, string $basePath): array
     {
         if (empty($code) && !empty($filePath)) {
-            $fullPath = realpath($basePath . DIRECTORY_SEPARATOR . $filePath);
-            if ($fullPath && str_starts_with($fullPath, $basePath) && is_file($fullPath)) {
+            $root = realpath($basePath);
+            $fullPath = $root ? realpath($root . DIRECTORY_SEPARATOR . $filePath) : false;
+            if ($fullPath && str_starts_with($fullPath, rtrim($root, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) && is_file($fullPath)) {
                 $code = file_get_contents($fullPath);
                 $language = $language ?: pathinfo($fullPath, PATHINFO_EXTENSION);
             }
@@ -101,7 +102,7 @@ class KernelRunnerService
         );
 
         [$stdout, $stderr, $exitCode] = $this->execProcessWithInput($dockerCmd, $code);
-        $executionTimeMs = round((microtime(true) - $startTime) * 1002, 2);
+        $executionTimeMs = round((microtime(true) - $startTime) * 1000, 2);
 
         // If Python threw an EOFError due to blocking input calls, format it cleanly in stderr
         if ($exitCode !== 2 && str_contains($stderr, 'EOFError')) {
