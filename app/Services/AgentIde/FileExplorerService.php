@@ -19,6 +19,7 @@ class FileExplorerService {
     ];
 
     private const MAX_TREE_DEPTH = 5;
+    private const MAX_ZIP_ENTRIES = 10000;
 
     /** MIME type untuk file statis yang boleh disajikan ke browser; null bila tidak didukung. */
     private const MIME = [
@@ -333,64 +334,79 @@ class FileExplorerService {
         }
 
         // --- ZIP handling ---
-        $tempZip = tempnam(sys_get_temp_dir(), 'upload_') . '.zip';
-        $file->move(dirname($tempZip), basename($tempZip));
-
+        $tempZip = tempnam(sys_get_temp_dir(), 'upload_');
+        if ($tempZip === false) {
+            return ['ok' => false, 'error' => 'Failed to prepare ZIP upload.'];
+        }
         $zip = new \ZipArchive();
-        if ($zip->open($tempZip) !== true) {
-            @unlink($tempZip);
-            return ['ok' => false, 'error' => 'Invalid or corrupt ZIP archive.'];
-        }
-
-        // Zip-slip protection + size guard.
-        $maxBytes = 100 * 1024 * 1024; // 100 MB ceiling
-        $totalExtracted = 0;
-        $entries = [];
-        for ($i = 0; $i < $zip->numFiles; $i++) {
-            $stat = $zip->statIndex($i);
-            if ($stat === false) {
-                @unlink($tempZip);
-                return ['ok' => false, 'error' => 'Corrupt ZIP entry detected.'];
-            }
-            $name = $stat['name'];
-            // Reject absolute paths and traversal.
-            if (preg_match('/^([A-Za-z]:[\\\\\/]|[\/\\\\])/', $name) || str_contains($name, '../') || str_contains($name, '..\\')) {
-                @unlink($tempZip);
-                return ['ok' => false, 'error' => 'ZIP contains unsafe path: ' . $name];
-            }
-            $totalExtracted += $stat['size'];
-            if ($totalExtracted > $maxBytes) {
-                @unlink($tempZip);
-                return ['ok' => false, 'error' => 'ZIP extraction size exceeds allowed limit.'];
-            }
-            $this->safeNewPath(ltrim($targetDirectory.'/'.rtrim($name,'/'), '/'));
-            $entries[] = $name;
-        }
-
-        // No silent overwrite: check every entry first.
-        foreach ($entries as $entry) {
-            $dest = $fullDir . DIRECTORY_SEPARATOR . $entry;
-            if (file_exists($dest)) {
-                @unlink($tempZip);
-                return ['ok' => false, 'error' => 'An item with that name already exists in the target directory.'];
-            }
-        }
-
-        // Extract. (ZipArchive::extractTo — there is no extract() method;
-        // the old call threw Error → HTTP 500.)
+        $opened = false;
         try {
-            $extracted = $zip->extractTo($fullDir);
-        } catch (\Throwable) {
-            $extracted = false;
-        }
-        $zip->close();
-        @unlink($tempZip);
+            try {
+                $file->move(dirname($tempZip), basename($tempZip));
+            } catch (\Throwable) {
+                return ['ok' => false, 'error' => 'Failed to prepare ZIP upload.'];
+            }
 
-        if (!$extracted) {
-            return ['ok' => false, 'error' => 'ZIP extraction failed — the archive may be corrupt.'];
-        }
+            if ($zip->open($tempZip) !== true) {
+                return ['ok' => false, 'error' => 'Invalid or corrupt ZIP archive.'];
+            }
+            $opened = true;
 
-        $rel = str_replace('\\', '/', ltrim(str_replace($basePath, '', $fullDir), '/\\'));
-        return ['ok' => true, 'path' => $rel];
+            if ($zip->numFiles > self::MAX_ZIP_ENTRIES) {
+                return ['ok' => false, 'error' => 'ZIP contains too many entries (maximum '.self::MAX_ZIP_ENTRIES.').'];
+            }
+
+            // Zip-slip protection + size guard.
+            $maxBytes = 100 * 1024 * 1024; // 100 MB ceiling
+            $totalExtracted = 0;
+            $entries = [];
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $stat = $zip->statIndex($i);
+                if ($stat === false) {
+                    return ['ok' => false, 'error' => 'Corrupt ZIP entry detected.'];
+                }
+                $name = $stat['name'];
+                // Reject absolute paths and traversal.
+                if (preg_match('/^([A-Za-z]:[\\\\\/]|[\/\\\\])/', $name) || str_contains($name, '../') || str_contains($name, '..\\')) {
+                    return ['ok' => false, 'error' => 'ZIP contains unsafe path: ' . $name];
+                }
+                $totalExtracted += $stat['size'];
+                if ($totalExtracted > $maxBytes) {
+                    return ['ok' => false, 'error' => 'ZIP extraction size exceeds allowed limit.'];
+                }
+                $this->safeNewPath(ltrim($targetDirectory.'/'.rtrim($name,'/'), '/'));
+                $entries[] = $name;
+            }
+
+            // No silent overwrite: check every entry first.
+            foreach ($entries as $entry) {
+                $dest = $fullDir . DIRECTORY_SEPARATOR . $entry;
+                if (file_exists($dest)) {
+                    return ['ok' => false, 'error' => 'An item with that name already exists in the target directory.'];
+                }
+            }
+
+            // Extract. (ZipArchive::extractTo — there is no extract() method;
+            // the old call threw Error → HTTP 500.)
+            try {
+                $extracted = $zip->extractTo($fullDir);
+            } catch (\Throwable) {
+                $extracted = false;
+            }
+            if (!$extracted) {
+                return ['ok' => false, 'error' => 'ZIP extraction failed — the archive may be corrupt.'];
+            }
+
+            $rel = str_replace('\\', '/', ltrim(str_replace($basePath, '', $fullDir), '/\\'));
+            return ['ok' => true, 'path' => $rel];
+        } finally {
+            try {
+                if ($opened) {
+                    $zip->close();
+                }
+            } finally {
+                @unlink($tempZip);
+            }
+        }
     }
 }
