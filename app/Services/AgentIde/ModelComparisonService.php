@@ -1,0 +1,69 @@
+<?php
+// Fitur: Mode bandingkan model
+// connect with ./LlmProviderService.php, ../../Http/Controllers/Api/AgentIde/CompareController.php, ../../../config/chat_ai.php
+
+namespace App\Services\AgentIde;
+
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Throwable;
+
+/**
+ * Runs one model for compare mode. The browser calls this once per selected
+ * model in parallel, so a slow or failing model never holds up the others.
+ */
+class ModelComparisonService
+{
+    /** Provider ids the IDE's model picker uses. */
+    public const PROVIDERS = ['senopati', 'gemini', 'gpt', 'claude', 'deepseek', 'kimi', 'ollama_cloud'];
+
+    public function __construct(private LlmProviderService $llm)
+    {
+    }
+
+    /**
+     * @return array{success: bool, provider: string, model: string, text: ?string, error: ?string, latencyMs: int, usage: array{input: ?int, output: ?int}}
+     */
+    public function run(string $provider, string $model, string $apiKey, string $prompt): array
+    {
+        $started = hrtime(true);
+
+        try {
+            $response = $this->llm->dispatch($provider, $model, $apiKey, (string) config('chat_ai.compare_system_prompt'), $prompt);
+        } catch (ConnectionException) {
+            $response = ['success' => false, 'error' => 'Tidak dapat terhubung ke provider (jaringan atau timeout).'];
+        } catch (Throwable $e) {
+            // Only the class is logged: transport messages can contain the request URL, and Gemini puts the key there.
+            Log::warning('Compare run failed', ['provider' => $provider, 'model' => $model, 'exception' => $e::class]);
+            $response = ['success' => false, 'error' => 'Provider gagal memproses permintaan.'];
+        }
+
+        $latencyMs = (int) round((hrtime(true) - $started) / 1e6);
+        $text = trim((string) ($response['text'] ?? ''));
+        $success = !empty($response['success']) && $text !== '';
+
+        return [
+            'success' => $success,
+            'provider' => $provider,
+            'model' => $model,
+            'text' => $success ? $text : null,
+            'error' => $success ? null : $this->cleanError($response['error'] ?? 'Provider mengembalikan jawaban kosong.', $apiKey),
+            'latencyMs' => $latencyMs,
+            'usage' => [
+                'input' => $response['usage']['input'] ?? null,
+                'output' => $response['usage']['output'] ?? null,
+            ],
+        ];
+    }
+
+    private function cleanError(mixed $error, string $apiKey): string
+    {
+        $message = is_string($error) ? $error : (json_encode($error) ?: 'Provider error');
+        if ($apiKey !== '') {
+            $message = str_replace($apiKey, '[redacted]', $message);
+        }
+
+        return Str::limit(trim(strip_tags($message)), 300);
+    }
+}

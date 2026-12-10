@@ -12,6 +12,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\SiteController;
 use App\Http\Controllers\Api\AgentIde\ChatController;
 use App\Http\Controllers\Api\AgentIde\ChatSessionController;
+use App\Http\Controllers\Api\AgentIde\CompareController;
 use App\Http\Controllers\Api\AgentIde\FileController;
 use App\Http\Controllers\Api\AgentIde\GitController;
 use App\Http\Controllers\Api\AgentIde\KernelController;
@@ -69,6 +70,7 @@ Route::middleware('auth')->group(function () {
             Route::get('/kernels', [KernelController::class, 'index'])->name('kernels');
             Route::post('/code/run', [KernelController::class, 'run'])->name('code.run');
             Route::post('/agent/prompt', [ChatController::class, 'prompt'])->name('agent.prompt');
+            Route::post('/compare/run', [CompareController::class, 'run'])->middleware('throttle:60,1')->name('compare.run');
 
             Route::get('/chats', [ChatSessionController::class, 'index'])->name('chats.index');
             Route::post('/chats', [ChatSessionController::class, 'store'])->name('chats.store');
