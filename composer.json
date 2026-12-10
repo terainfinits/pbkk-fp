@@ -52,10 +52,10 @@
             "npm install",
             "npm --prefix terminal-gateway install",
             "npm run build",
-            "docker build -t sandbox-runner:latest ."
+            "docker build -t sandbox-runner:latest .",
+            "docker build -t harness-php:local docker/harness"
         ],
-        "run": [
-            "npm run build",
+        "start": [
             "npm --prefix terminal-gateway run start"
         ],
         "dev": [

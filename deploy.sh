@@ -1,24 +1,35 @@
-#!/bin/bash
-set -e
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+APP_DIR="/var/www/pbkk-fp"
+cd "$APP_DIR"
 
 echo "Starting deployment..."
 
-# Pull latest changes from git
-git pull origin main
+git pull --ff-only origin main
 
-# Install PHP dependencies (skipping dev dependencies)
-composer install --no-interaction --prefer-dist --optimize-autoloader --no-dev
+composer install \
+  --no-dev \
+  --prefer-dist \
+  --no-interaction \
+  --optimize-autoloader
 
-# Install Node dependencies and build Vite assets for Vue
 npm ci
+npm --prefix terminal-gateway ci
 npm run build
 
-# Run database migrations
-php artisan migrate --force
+# Rebuild these only when the corresponding Docker runner changes.
+sudo docker build -t sandbox-runner:latest .
+sudo docker build -t harness-php:local docker/harness
 
-# Clear and cache configurations
+php artisan migrate --force
+php artisan optimize:clear
 php artisan config:cache
 php artisan route:cache
 php artisan view:cache
+
+sudo systemctl restart php8.3-fpm
+sudo systemctl restart apache2
+sudo systemctl restart pbkk-terminal-gateway
 
 echo "Deployment finished successfully!"
