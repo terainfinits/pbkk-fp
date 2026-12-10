@@ -28,7 +28,7 @@ php artisan config:cache
 php artisan route:cache
 php artisan view:cache
 
-sudo systemctl restart php8.3-fpm
+sudo systemctl restart php8.5-fpm
 sudo systemctl restart apache2
 sudo systemctl restart pbkk-terminal-gateway
 
