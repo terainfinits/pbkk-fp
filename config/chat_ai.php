@@ -10,4 +10,10 @@ return [
 
     // Shared by every model in compare mode so the answers are comparable.
     'compare_system_prompt' => env('CHAT_AI_COMPARE_SYSTEM_PROMPT', 'Answer the user\'s request accurately and completely, and keep it concise. Put any code in fenced code blocks with a language tag. Reply in the same language as the request.'),
+
+    // Compare mode shows an estimated cost for models listed here, in US dollars
+    // per 1 million tokens. Left empty on purpose: prices change often, so copy
+    // the current ones from each provider's pricing page, for example:
+    // 'gpt-4o' => ['input' => 2.50, 'output' => 10.00],
+    'prices' => [],
 ];
