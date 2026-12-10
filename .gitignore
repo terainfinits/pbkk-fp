@@ -1,4 +1,6 @@
 /.phpunit.cache
+/.php-cs-fixer.cache
+/nvim.log
 /auth.json
 /bootstrap/compiled.php
 /bootstrap/ssr
