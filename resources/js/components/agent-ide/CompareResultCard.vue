@@ -4,9 +4,23 @@ connect with ./ComparePanel.vue, ../../lib/compare.ts -->
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import { computed, ref } from 'vue';
-import { formatLatency, formatTokens, type CompareResult } from '@/lib/compare';
+import {
+    CRITERION_LABELS,
+    formatLatency,
+    formatTokens,
+    scoreTone,
+    type CompareResult,
+} from '@/lib/compare';
 
-const props = defineProps<{ result: CompareResult }>();
+const props = defineProps<{ result: CompareResult; best?: boolean }>();
+
+const criteria = computed(() =>
+    Object.entries(props.result.score?.criteria ?? {}).map(([id, c]) => ({
+        id,
+        label: CRITERION_LABELS[id] ?? id,
+        ...c,
+    })),
+);
 
 // Model output is untrusted: render markdown, then sanitize before v-html.
 const html = computed(() =>
@@ -46,7 +60,9 @@ function openLinksInNewTab(event: MouseEvent) {
         :class="
             result.status === 'error'
                 ? 'border-rose-500/30'
-                : 'border-slate-800'
+                : best
+                  ? 'border-amber-400/50 shadow-[0_0_0_1px_rgba(251,191,36,0.15)]'
+                  : 'border-slate-800'
         "
         :aria-busy="result.status === 'running'"
     >
@@ -85,6 +101,42 @@ function openLinksInNewTab(event: MouseEvent) {
                 Gagal
             </span>
         </header>
+
+        <div
+            v-if="result.score"
+            class="flex flex-wrap items-center gap-1.5 border-b border-slate-800/70 px-3 py-1.5"
+        >
+            <span
+                class="rounded-md border px-1.5 py-0.5 font-mono text-[12px] leading-none font-semibold"
+                :class="scoreTone(result.score.score)"
+                :title="`Skor kualitas dari penilai AI: ${result.score.score} dari 100`"
+                >{{ result.score.score
+                }}<span class="text-[9px] font-normal opacity-70"
+                    >/100</span
+                ></span
+            >
+            <span class="text-[10px] text-slate-500"
+                >Skor kualitas · #{{ result.score.rank }}</span
+            >
+            <span
+                v-if="best"
+                class="flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-200"
+            >
+                <i class="fa-solid fa-crown text-[8px]" aria-hidden="true"></i>
+                Terbaik di antara yang diuji
+            </span>
+            <span
+                v-if="result.score.lowConfidence"
+                class="flex items-center gap-1 rounded-full border border-slate-600 bg-slate-800/60 px-1.5 py-0.5 text-[10px] text-slate-300"
+                title="Dua putaran penilaian (urutan dibalik) berbeda lebih dari 15 poin untuk jawaban ini."
+            >
+                <i
+                    class="fa-solid fa-circle-question text-[8px]"
+                    aria-hidden="true"
+                ></i>
+                Keyakinan rendah
+            </span>
+        </div>
 
         <dl
             class="flex flex-wrap gap-x-3 gap-y-0.5 border-b border-slate-800/70 px-3 py-1.5 font-mono text-[10px] text-slate-400"
@@ -146,6 +198,57 @@ function openLinksInNewTab(event: MouseEvent) {
                 v-html="html"
             ></div>
         </div>
+
+        <details
+            v-if="result.score"
+            class="group border-t border-slate-800/70 px-3 py-1.5 text-[11px]"
+        >
+            <summary
+                class="flex cursor-pointer list-none items-center gap-1 text-[10px] text-slate-400 hover:text-slate-200"
+            >
+                <i
+                    class="fa-solid fa-chevron-right text-[8px] transition group-open:rotate-90"
+                    aria-hidden="true"
+                ></i>
+                Rincian skor
+            </summary>
+            <p
+                v-if="result.score.summary"
+                class="mt-1.5 leading-snug text-slate-300 select-text"
+            >
+                {{ result.score.summary }}
+            </p>
+            <ul class="mt-1.5 space-y-1.5">
+                <li v-for="c in criteria" :key="c.id">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-slate-300"
+                            >{{ c.label }}
+                            <span class="text-slate-500"
+                                >· bobot {{ c.weight }}%</span
+                            ></span
+                        >
+                        <span class="font-mono text-[10px] text-slate-300"
+                            >{{ c.score }}/10</span
+                        >
+                    </div>
+                    <div
+                        class="mt-0.5 h-1 overflow-hidden rounded bg-slate-800"
+                        aria-hidden="true"
+                    >
+                        <div
+                            class="h-full rounded bg-indigo-400/70"
+                            :style="{ width: `${c.score * 10}%` }"
+                        ></div>
+                    </div>
+                    <p
+                        v-if="c.evidence"
+                        class="mt-0.5 leading-snug break-words text-slate-500 select-text"
+                    >
+                        {{ c.evidence }}
+                    </p>
+                </li>
+            </ul>
+        </details>
 
         <footer
             v-if="result.status === 'done'"
