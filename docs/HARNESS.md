@@ -12,6 +12,8 @@ composer dev
 
 Mode lokal (`HARNESS_WORKER_MODE=local`) meluncurkan worker database tersembunyi setelah **Mulai tugas** atau **Lanjutkan**. Worker menghabiskan antrean harness lalu keluar. Jika peluncuran gagal, klik **Coba lagi** untuk membangunkan worker bagi job yang sama.
 
+Di Windows, proses lokal menjalankan `php artisan harness:drain` di latar belakang. Jika run tetap dalam antrean, periksa `storage/logs/laravel.log`, pastikan PHP CLI ada di `PATH`, lalu klik **Coba lagi**. Jika peluncuran latar belakang masih gagal, jalankan `php artisan harness:drain` dari terminal proyek; perintah ini memakai lock sehingga hanya satu worker menguras antrean. Berkas kerja sementara berada di `storage/app/private/harness/`, transkrip di `storage/app/private/harness-transcripts/`, dan lock worker di `storage/framework/harness-worker-*.lock`. Jangan hapus lock saat worker masih berjalan.
+
 Untuk server bersama atur `HARNESS_WORKER_MODE=managed` dan jalankan `php artisan queue:work database --queue=harness --tries=1 --timeout=620` melalui service manager. Jalankan scheduler Laravel untuk pemulihan worker yang terputus. Build frontend hanya menyiapkan aset browser.
 
 ## Verifikasi tugas
@@ -25,6 +27,8 @@ Panel menampilkan bukti per kriteria dan hasil pemeriksaan per revisi. Apply mem
 ## Demo dua file
 
 Build image lokal dengan `docker build -t harness-php:local docker/harness`. Image contoh sudah memiliki PHP dan menjalankan `php tests.php` dari salinan snapshot di /tmp. Proyek dengan PHPUnit/Pest perlu image sendiri yang menyertakan dependency terkunci dan entrypoint tes. Runner memakai image lokal dengan jaringan dinonaktifkan.
+
+Untuk proyek Python, JavaScript, atau proyek tanpa `tests.php`, gunakan image lain dengan runtime, dependency, dan `ENTRYPOINT` yang menjalankan tes proyek tersebut. Harness memasang snapshot di `/source` sebagai read-only dan menyediakan `/tmp` yang dapat ditulis; entrypoint dapat menyalin `/source` ke `/tmp/project` sebelum menjalankan tes. Memakai `harness-php:local` untuk proyek tanpa `tests.php` akan menghasilkan `Could not open input file: tests.php`.
 
 Di repo Git sementara, buat dan commit dua file ini.
 
