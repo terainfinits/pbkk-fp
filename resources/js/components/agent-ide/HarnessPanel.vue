@@ -4,6 +4,9 @@ connect with ./DiffViewer.vue -->
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import DiffViewer from './DiffViewer.vue';
+import HarnessEventTimeline from './HarnessEventTimeline.vue';
+import HarnessRunHeader from './HarnessRunHeader.vue';
+import HarnessVerificationCard from './HarnessVerificationCard.vue';
 import type { EditorProposal, useIdeState } from '@/composables/useIdeState';
 
 const props = defineProps<{
@@ -1105,44 +1108,14 @@ defineExpose({ blocked, blockedReason, start });
 
             <!-- Panel Respons & Stream Langkah Agent -->
             <div class="task-card">
-                <header
-                    class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 pb-2.5"
-                >
-                    <div class="flex items-center gap-2">
-                        <span
-                            class="flex h-5 w-5 items-center justify-center rounded-md bg-indigo-500/15 text-indigo-300"
-                        >
-                            <i
-                                class="fa-solid fa-robot text-[11px]"
-                                aria-hidden="true"
-                            ></i>
-                        </span>
-                        <span class="text-xs font-semibold text-slate-200">{{
-                            providerDisplayNames[run.provider ?? 'senopati'] ??
-                            run.provider ??
-                            'Senopati'
-                        }}</span>
-                        <span
-                            v-if="run.model"
-                            class="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[9px] text-slate-400"
-                            >{{ run.model }}</span
-                        >
-                    </div>
-                    <span
-                        class="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium"
-                        :class="statusBadgeClass(run.status, emptyReview)"
-                    >
-                        <span
-                            class="h-1.5 w-1.5 rounded-full"
-                            :class="statusDotClass(run.status)"
-                        ></span>
-                        <span>{{
-                            emptyReview
-                                ? 'Selesai tanpa perubahan'
-                                : (statusLabels[run.status] ?? run.status)
-                        }}</span>
-                    </span>
-                </header>
+                <HarnessRunHeader
+                    :run="run"
+                    :empty-review="emptyReview"
+                    :provider-display-names="providerDisplayNames"
+                    :status-labels="statusLabels"
+                    :status-badge-class="statusBadgeClass"
+                    :status-dot-class="statusDotClass"
+                />
 
                 <!-- Catatan Mode Folder Workspace -->
                 <p
@@ -1222,158 +1195,13 @@ defineExpose({ blocked, blockedReason, start });
                     <span>Menyiapkan worker eksekusi…</span>
                 </div>
 
-                <!-- Stream Iterasi & Tool Calling (Gaya Antigravity / Claude Code: 1 baris per iterasi) -->
-                <ol
+                <HarnessEventTimeline
                     v-if="steps.length"
-                    class="space-y-1"
-                    aria-label="Langkah pengerjaan agent"
-                >
-                    <li
-                        v-for="step in steps"
-                        :key="step.turn"
-                        class="rounded-lg border transition-colors"
-                        :class="
-                            step.state === 'error'
-                                ? 'border-rose-500/35 bg-rose-950/15'
-                                : step.state === 'thinking' ||
-                                    step.state === 'running_tool'
-                                  ? 'border-indigo-500/35 bg-[#0e1629]'
-                                  : 'border-slate-800/80 bg-[#0b1120] hover:border-slate-700/80'
-                        "
-                    >
-                        <button
-                            type="button"
-                            class="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11px]"
-                            :class="
-                                step.command || step.output || step.subText
-                                    ? 'cursor-pointer'
-                                    : 'cursor-default'
-                            "
-                            @click="toggleStep(step)"
-                        >
-                            <!-- Spinner saat iterasi aktif / Check atau Error saat selesai -->
-                            <span
-                                class="flex h-3.5 w-3.5 shrink-0 items-center justify-center"
-                            >
-                                <i
-                                    v-if="
-                                        step.state === 'thinking' ||
-                                        step.state === 'running_tool'
-                                    "
-                                    class="fa-solid fa-circle-notch fa-spin text-[11px] text-indigo-400"
-                                ></i>
-                                <i
-                                    v-else-if="step.state === 'error'"
-                                    class="fa-solid fa-circle-xmark text-[11px] text-rose-400"
-                                ></i>
-                                <i
-                                    v-else
-                                    class="fa-solid fa-check text-[10px] text-emerald-400"
-                                ></i>
-                            </span>
-
-                            <!-- Ikon spesifik tool -->
-                            <i
-                                :class="[
-                                    step.icon,
-                                    'w-3.5 shrink-0 text-center text-[11px] text-slate-400',
-                                ]"
-                                aria-hidden="true"
-                            ></i>
-
-                            <!-- Keterangan aksi + badge file/argumen -->
-                            <span
-                                class="min-w-0 flex-1 truncate text-slate-200"
-                            >
-                                <span>{{ step.actionLabel }}</span>
-                                <code
-                                    v-if="step.targetBadge"
-                                    class="ml-1.5 inline-block max-w-[165px] truncate overflow-hidden rounded border border-slate-700/70 bg-slate-900 px-1.5 py-0.5 align-bottom font-mono text-[10px] text-indigo-300"
-                                    >{{ step.targetBadge }}</code
-                                >
-                                <span
-                                    v-if="step.metaText"
-                                    class="ml-1.5 text-[10px] text-slate-500"
-                                    >{{ step.metaText }}</span
-                                >
-                            </span>
-
-                            <!-- Timer live atau durasi langkah -->
-                            <span
-                                v-if="
-                                    (step.state === 'thinking' ||
-                                        step.state === 'running_tool') &&
-                                    step.startedAtMs
-                                "
-                                class="shrink-0 font-mono text-[10px] text-indigo-300"
-                            >
-                                {{
-                                    Math.max(
-                                        0,
-                                        Math.floor(
-                                            (clock - step.startedAtMs) / 1000,
-                                        ),
-                                    )
-                                }}s
-                            </span>
-                            <span
-                                v-else-if="step.durationMs != null"
-                                class="shrink-0 font-mono text-[10px] text-slate-500"
-                            >
-                                {{ (step.durationMs / 1000).toFixed(1) }}s
-                            </span>
-
-                            <i
-                                v-if="
-                                    step.command || step.output || step.subText
-                                "
-                                class="fa-solid fa-chevron-right text-[9px] text-slate-500 transition-transform"
-                                :class="{ 'rotate-90': isStepOpen(step) }"
-                            ></i>
-                        </button>
-
-                        <!-- Info penundaan otomatis untuk baseline test -->
-                        <div
-                            v-if="step.deferredNote"
-                            class="border-t border-slate-800/60 px-2.5 py-1 text-[10px] text-amber-300/90"
-                        >
-                            <i class="fa-solid fa-clock-rotate-left mr-1"></i
-                            >{{ step.deferredNote }}
-                        </div>
-
-                        <!-- Panel detail command & output tool (expandable) -->
-                        <div
-                            v-if="
-                                isStepOpen(step) &&
-                                (step.command || step.subText || step.output)
-                            "
-                            class="space-y-1.5 border-t border-slate-800/70 bg-[#070b14] px-2.5 py-2 text-[11px]"
-                        >
-                            <div
-                                v-if="step.command"
-                                class="flex items-start gap-1.5 rounded border border-indigo-500/25 bg-[#0a1020] px-2 py-1 font-mono text-[10px] text-indigo-200"
-                            >
-                                <span class="select-none text-indigo-400"
-                                    >$</span
-                                >
-                                <span
-                                    class="min-w-0 flex-1 break-words whitespace-pre-wrap"
-                                    >{{ step.command }}</span
-                                >
-                            </div>
-                            <p
-                                v-if="step.subText"
-                                class="text-[10px] text-slate-400"
-                            >
-                                {{ step.subText }}
-                            </p>
-                            <pre
-                                v-if="step.output"
-                                class="max-h-40 overflow-auto rounded border border-slate-800/80 bg-slate-950/80 p-2 font-mono text-[10px] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-slate-300"
-                                >{{ step.output }}</pre>
-                        </div>
-                    </li>
-                </ol>
+                    :steps="steps"
+                    :clock="clock"
+                    :is-step-open="isStepOpen"
+                    :toggle-step="toggleStep"
+                />
 
                 <!-- Error fatal di luar iterasi (misal worker timeout / apply conflict) -->
                 <p
@@ -1397,126 +1225,7 @@ defineExpose({ blocked, blockedReason, start });
                     mengirim instruksi baru.
                 </p>
 
-                <!-- Kartu Rencana Pengerjaan -->
-                <details v-if="run.plan" class="task-detail group">
-                    <summary
-                        class="flex items-center justify-between text-[11px] font-medium text-slate-200"
-                    >
-                        <span class="flex items-center gap-1.5">
-                            <i
-                                class="fa-solid fa-list-check text-[10px] text-indigo-400"
-                            ></i>
-                            <span>Rencana Pengerjaan</span>
-                        </span>
-                        <i
-                            class="fa-solid fa-chevron-down text-[9px] text-slate-500 transition-transform group-open:rotate-180"
-                        ></i>
-                    </summary>
-                    <div
-                        class="mt-2 space-y-2 border-t border-slate-800/80 pt-2 text-[11px]"
-                    >
-                        <p class="font-medium text-slate-200">
-                            {{ run.plan.goal }}
-                        </p>
-                        <div
-                            v-if="run.plan.files.length"
-                            class="flex flex-wrap gap-1"
-                        >
-                            <code
-                                v-for="file in run.plan.files"
-                                :key="file"
-                                class="rounded border border-slate-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300"
-                                >{{ file }}</code
-                            >
-                        </div>
-                        <ol class="list-decimal space-y-1 pl-4 text-slate-300">
-                            <li
-                                v-for="stepText in run.plan.steps"
-                                :key="stepText"
-                            >
-                                {{ stepText }}
-                            </li>
-                        </ol>
-                        <div
-                            v-if="run.plan.criteria.length"
-                            class="space-y-1 border-t border-slate-800/70 pt-1.5"
-                        >
-                            <p
-                                class="text-[10px] font-semibold tracking-wide text-slate-400 uppercase"
-                            >
-                                Kriteria Verifikasi
-                            </p>
-                            <ul class="space-y-1">
-                                <li
-                                    v-for="(criterion, i) in run.plan.criteria"
-                                    :key="i"
-                                    class="rounded bg-slate-900/70 px-2 py-1 text-[10px]"
-                                >
-                                    <div
-                                        class="flex items-center justify-between gap-2 text-slate-200"
-                                    >
-                                        <span>{{ criterion.description }}</span>
-                                        <span
-                                            class="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-slate-400"
-                                        >
-                                            {{
-                                                criterion.check === 'manual'
-                                                    ? 'manual'
-                                                    : criterion.check
-                                            }}
-                                        </span>
-                                    </div>
-                                    <p
-                                        v-if="run.evidence?.evidence[i]"
-                                        class="mt-0.5 text-emerald-300/90"
-                                    >
-                                        ✓ {{ run.evidence.evidence[i] }}
-                                    </p>
-                                </li>
-                            </ul>
-                        </div>
-                    </div>
-                </details>
-
-                <!-- Ringkasan Penyelesaian & Hasil Checks -->
-                <p
-                    v-if="run.evidence"
-                    class="rounded-lg border border-emerald-500/20 bg-emerald-950/15 px-2.5 py-2 text-[11px] leading-relaxed text-slate-200"
-                >
-                    {{ run.evidence.summary }}
-                </p>
-
-                <div
-                    v-if="Object.keys(run.checks).length"
-                    class="flex flex-wrap gap-1.5"
-                >
-                    <span
-                        v-for="(check, name) in run.checks"
-                        :key="name"
-                        class="inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[10px]"
-                        :class="
-                            check.exit_code === 0
-                                ? 'border-emerald-500/30 bg-emerald-950/25 text-emerald-300'
-                                : 'border-amber-500/30 bg-amber-950/25 text-amber-300'
-                        "
-                    >
-                        <i
-                            :class="
-                                check.exit_code === 0
-                                    ? 'fa-solid fa-check'
-                                    : 'fa-solid fa-xmark'
-                            "
-                        ></i>
-                        <span
-                            >{{ name }}:
-                            {{
-                                check.exit_code === 0
-                                    ? 'Lulus'
-                                    : `Gagal (exit ${check.exit_code})`
-                            }}</span
-                        >
-                    </span>
-                </div>
+                <HarnessVerificationCard :run="run" />
 
                 <!-- Fitur Meminta Klarifikasi / Input Pengguna (awaiting_input) -->
                 <div
@@ -1824,19 +1533,19 @@ defineExpose({ blocked, blockedReason, start });
     padding: 0.75rem;
 }
 
-.task-detail {
+:deep(.task-detail) {
     border: 1px solid rgba(51, 65, 85, 0.7);
     border-radius: 0.5rem;
     background: #0b1120;
     padding: 0.5rem 0.625rem;
 }
 
-.task-detail summary {
+:deep(.task-detail summary) {
     cursor: pointer;
     list-style: none;
 }
 
-.task-detail summary::-webkit-details-marker {
+:deep(.task-detail summary::-webkit-details-marker) {
     display: none;
 }
 </style>
