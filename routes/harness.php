@@ -13,5 +13,7 @@ Route::middleware('auth')->prefix('ide/api/harness')->controller(HarnessControll
     Route::post('/workspaces/{workspace}/runs', 'start')->whereNumber('workspace');
     Route::get('/runs/{run}/events/{event}/body', 'body')->whereNumber('run')->whereNumber('event');
     Route::get('/runs/{run}', 'show')->whereNumber('run');
+    Route::patch('/runs/{run}', 'rename')->whereNumber('run');
+    Route::delete('/runs/{run}', 'destroy')->whereNumber('run');
     Route::post('/runs/{run}/{action}', 'action')->whereNumber('run')->whereIn('action', ['cancel', 'apply', 'reject', 'answer', 'retry-worker']);
 });

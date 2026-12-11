@@ -11,6 +11,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 
 class HarnessController extends Controller
 {
@@ -100,7 +101,40 @@ class HarnessController extends Controller
     {
         abort_unless(app(\App\Services\AgentIde\Projects::class)->accessibleWorkspace($workspace), 404);
         return response()->json(DB::table('agent_runs')->where('workspace_id', $workspace)->orderByDesc('id')
-            ->simplePaginate(20, ['id', 'task', 'status']));
+            ->simplePaginate(20, ['id', 'title', 'task', 'status']));
+    }
+
+    /** Ganti nama di riwayat saja; prompt, langkah, dan hasil tugas tidak diubah. */
+    public function rename(Request $request, int $run)
+    {
+        $this->owned($request, $run);
+        $title = $request->validate(['title' => 'present|nullable|string|max:120'])['title'];
+        // updated_at sengaja tidak disentuh: dipakai untuk mendeteksi worker yang macet.
+        DB::table('agent_runs')->where('id', $run)->update(['title' => $title]);
+
+        return response()->noContent();
+    }
+
+    public function destroy(Request $request, int $run, Repository $repo)
+    {
+        $row = DB::transaction(function () use ($request, $run) {
+            $this->owned($request, $run);
+            $row = DB::table('agent_runs')->where('id', $run)->lockForUpdate()->first();
+            abort_unless($row, 404);
+            abort_if(in_array($row->status, ['queued', 'running', 'cancelling', 'deciding'], true),
+                409, 'Tugas masih berjalan. Batalkan dan tunggu sampai berhenti sebelum menghapus.');
+            DB::table('run_events')->where('agent_run_id', $run)->delete();
+            DB::table('agent_runs')->where('id', $run)->delete();
+
+            return $row;
+        });
+
+        File::deleteDirectory(storage_path('app/private/harness-transcripts/'.$run));
+        $space = DB::table('workspaces')->find($row->workspace_id);
+        // Sisa worktree tidak boleh menggagalkan penghapusan yang sudah tersimpan.
+        rescue(fn () => $repo->discard($space, $run));
+
+        return response()->noContent();
     }
 
     private function owned(Request $request, int $id): object

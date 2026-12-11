@@ -5,6 +5,7 @@ connect with ./DiffViewer.vue -->
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import DiffViewer from './DiffViewer.vue';
 import HarnessEventTimeline from './HarnessEventTimeline.vue';
+import HarnessHistory from './HarnessHistory.vue';
 import HarnessRunHeader from './HarnessRunHeader.vue';
 import HarnessVerificationCard from './HarnessVerificationCard.vue';
 import type { EditorProposal, useIdeState } from '@/composables/useIdeState';
@@ -121,6 +122,7 @@ const error = ref('');
 const busy = ref(false);
 let timer: ReturnType<typeof setTimeout>;
 let generation = 0;
+let loadingId: number | undefined;
 const clock = ref(Date.now());
 const ticker = setInterval(() => {
     clock.value = Date.now();
@@ -727,7 +729,9 @@ function toggleStep(step: AgentStep) {
 const emptyReview = computed(
     () => run.value?.status === 'review' && !run.value.patch,
 );
-const history = ref<{ id: number; task: string; status: string }[]>([]);
+const history = ref<
+    { id: number; title: string | null; task: string; status: string }[]
+>([]);
 const page = ref(1);
 const more = ref(false);
 
@@ -761,9 +765,54 @@ const active = computed(() => {
           ].includes(current?.status ?? '');
 });
 
-async function request(path: string, data?: object) {
+async function renameTask(id: number, title: string) {
+    error.value = '';
+    try {
+        await request('runs/' + id, { title }, 'PATCH');
+        const item = history.value.find((h) => h.id === id);
+        if (item) item.title = title || null;
+    } catch (e) {
+        report(e);
+    }
+}
+
+async function deleteTask(id: number) {
+    const workspace = selected.value;
+    if (!workspace) return;
+    error.value = '';
+    try {
+        await request('runs/' + id, undefined, 'DELETE');
+        // Tutup tugas yang dihapus, termasuk yang masih dalam proses dimuat.
+        if (loadingId === id) {
+            generation++;
+            clearTimeout(timer);
+            clearHarnessPreview();
+            loadingId = undefined;
+            run.value = undefined;
+            inspecting.value = undefined;
+            expandedSteps.value = {};
+        }
+        // Muat ulang semua halaman yang sudah terbuka agar paginasi tidak bergeser.
+        const pages = page.value;
+        for (let n = 1; n <= pages && (n === 1 || more.value); n++) {
+            await fetchHistory(workspace, n);
+        }
+        const space = workspaces.value.find((w) => w.id === workspace);
+        if (space && selected.value === workspace) {
+            space.latest = history.value[0]?.id ?? null;
+        }
+    } catch (e) {
+        report(e);
+    }
+}
+
+async function request(
+    path: string,
+    data?: object,
+    method: string = data ? 'POST' : 'GET',
+) {
     const res = await fetch('/ide/api/harness/' + path, {
-        method: data ? 'POST' : 'GET',
+        method,
         headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
@@ -894,6 +943,7 @@ function handleEditorDecision(event: Event) {
 
 async function load(id: number, version: number) {
     clearTimeout(timer);
+    loadingId = id;
     const previous = run.value?.events ?? [];
     const previousStatus = run.value?.status;
     try {
@@ -1048,60 +1098,18 @@ defineExpose({ blocked, blockedReason, start });
         aria-label="Tugas coding"
     >
         <!-- Riwayat Tugas -->
-        <details v-if="history.length" class="task-detail group">
-            <summary
-                class="flex items-center justify-between text-[11px] font-medium text-slate-300"
-            >
-                <span class="flex items-center gap-1.5">
-                    <i
-                        class="fa-solid fa-clock-rotate-left text-[10px] text-slate-400"
-                    ></i>
-                    <span>Riwayat Tugas</span>
-                    <span
-                        class="py-0.2 rounded bg-slate-800 px-1.5 font-mono text-[10px] text-slate-400"
-                        >{{ history.length }}</span
-                    >
-                </span>
-                <i
-                    class="fa-solid fa-chevron-down text-[9px] text-slate-500 transition-transform group-open:rotate-180"
-                ></i>
-            </summary>
-            <div class="mt-2 max-h-44 space-y-1 overflow-y-auto pr-0.5">
-                <button
-                    v-for="item in history"
-                    :key="item.id"
-                    type="button"
-                    class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[11px] transition hover:bg-slate-800/90"
-                    :class="
-                        run?.id === item.id
-                            ? 'border border-indigo-500/30 bg-indigo-500/15 text-indigo-200'
-                            : 'border border-transparent text-slate-300'
-                    "
-                    @click="inspect(item.id)"
-                >
-                    <span class="min-w-0 flex-1 truncate">{{ item.task }}</span>
-                    <span
-                        class="flex shrink-0 items-center gap-1.5 text-[10px] text-slate-400"
-                    >
-                        <span
-                            class="h-1.5 w-1.5 rounded-full"
-                            :class="statusDotClass(item.status)"
-                        ></span>
-                        <span>{{
-                            statusLabels[item.status] ?? item.status
-                        }}</span>
-                    </span>
-                </button>
-                <button
-                    v-if="more && selected"
-                    type="button"
-                    class="mt-1 w-full rounded-md border border-slate-800 py-1 text-center text-[11px] text-indigo-400 transition hover:bg-slate-800/60 hover:text-indigo-300"
-                    @click="fetchHistory(selected, page + 1).catch(report)"
-                >
-                    Muat lebih banyak
-                </button>
-            </div>
-        </details>
+        <HarnessHistory
+            v-if="history.length"
+            :items="history"
+            :current-id="run?.id"
+            :has-more="more && !!selected"
+            :status-labels="statusLabels"
+            :status-dot-class="statusDotClass"
+            @select="inspect"
+            @rename="renameTask"
+            @remove="deleteTask"
+            @more="selected && fetchHistory(selected, page + 1).catch(report)"
+        />
 
         <!-- Kartu Konfirmasi Simpan File Editor -->
         <div
