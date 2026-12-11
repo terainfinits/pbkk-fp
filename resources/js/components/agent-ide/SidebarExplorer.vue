@@ -177,7 +177,7 @@ onBeforeUnmount(() => {
           @click="sidebarTab = 'explorer'"
         >
           <i class="fa-solid fa-folder-tree text-[10px]"></i>
-          <span>Explorer</span>
+          <span>Berkas</span>
         </button>
 
         <button
@@ -220,45 +220,43 @@ onBeforeUnmount(() => {
       <div class="px-2.5 py-1.5 border-b border-slate-800/80 flex items-center justify-between bg-[#0c111e] text-[11px] text-slate-400">
         <span class="font-medium truncate" :title="workspaceName">{{ workspaceName }}</span>
         <div class="flex items-center gap-0.5 shrink-0">
-          <button title="New File" class="w-6 h-6 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center justify-center transition" @click="openCreateModal('file')">
+          <button title="File Baru" class="w-6 h-6 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center justify-center transition" @click="openCreateModal('file')">
             <i class="fa-solid fa-file-circle-plus text-xs"></i>
           </button>
-          <button title="New Folder" class="w-6 h-6 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center justify-center transition" @click="openCreateModal('folder')">
+          <button title="Folder Baru" class="w-6 h-6 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center justify-center transition" @click="openCreateModal('folder')">
             <i class="fa-solid fa-folder-plus text-xs"></i>
           </button>
-          <button title="Upload" class="w-6 h-6 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center justify-center transition" @click="openUpload">
+          <button title="Unggah File" class="w-6 h-6 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center justify-center transition" @click="openUpload">
             <i class="fa-solid fa-upload text-xs"></i>
           </button>
-          <button title="Refresh" class="w-6 h-6 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center justify-center transition" @click="loadTree">
+          <button title="Muat Ulang" class="w-6 h-6 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center justify-center transition" @click="loadTree">
             <i class="fa-solid fa-rotate text-xs"></i>
           </button>
           <input type="file" id="upload-file-input" class="hidden" @change="handleUpload" />
         </div>
       </div>
 
-      <!-- AI Target Folder (single source of truth, removed duplicate from HeaderNav) -->
-      <div class="p-2 bg-slate-900/60 border-b border-slate-800/80 text-[11px]">
-        <div class="flex items-center justify-between text-slate-400 mb-1">
-          <span>AI Target Folder:</span>
-          <button
-            v-if="targetDirectory"
-            class="text-indigo-400 hover:underline"
-            @click="targetDirectory = ''"
-          >
-            Reset Root
-          </button>
-        </div>
-        <div class="px-2 py-1 bg-slate-950 rounded text-indigo-300 font-mono text-[10px] truncate border border-slate-800">
-          {{ targetDisplay() }}
-        </div>
+      <!-- Target Folder AI (hanya tampil bila subfolder spesifik dipilih agar sidebar tetap lega) -->
+      <div v-if="targetDirectory" class="px-2.5 py-1.5 bg-indigo-950/25 border-b border-slate-800/80 text-[11px] flex items-center justify-between gap-2">
+        <span class="truncate font-mono text-[10px] text-indigo-300" :title="'Target AI: ' + targetDisplay()">
+          <i class="fa-solid fa-crosshairs mr-1 text-[9px] text-indigo-400"></i>{{ targetDisplay() }}
+        </span>
+        <button
+          type="button"
+          title="Kembali ke root"
+          class="shrink-0 text-[10px] text-slate-400 hover:text-slate-200"
+          @click="targetDirectory = ''"
+        >
+          Reset
+        </button>
       </div>
 
       <div class="flex-1 overflow-y-auto p-2 space-y-0.5 text-xs select-none">
         <div v-if="isLoading" class="p-4 text-center text-slate-500 animate-pulse">
-          <i class="fa-solid fa-circle-notch fa-spin mr-2"></i> Loading project tree...
+          <i class="fa-solid fa-circle-notch fa-spin mr-2"></i> Memuat berkas proyek…
         </div>
 
-        <div v-else-if="loadError" class="p-3 text-red-400 text-xs">
+        <div v-else-if="loadError" class="p-3 text-rose-400 text-xs">
           <i class="fa-solid fa-triangle-exclamation mr-1"></i>
           {{ loadError }}
         </div>
@@ -275,12 +273,8 @@ onBeforeUnmount(() => {
         />
 
         <div v-if="!isLoading && !loadError && projectTree.length === 0" class="p-3 text-slate-500 text-xs italic">
-          Workspace is empty.
+          Folder proyek masih kosong.
         </div>
-      </div>
-
-      <div class="p-2 border-t border-slate-800 bg-[#090d16] text-[10px] text-slate-500">
-        <span class="text-slate-400 font-medium">Tip:</span> Klik folder untuk target AI atau tekan <kbd class="px-1 rounded bg-slate-800 text-slate-300">Ctrl+B</kbd> untuk toggle.
       </div>
     </div>
 

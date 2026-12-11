@@ -50,15 +50,18 @@ class WorkerLauncher
             throw new \RuntimeException('PHP CLI tidak tersedia.');
         }
         if (PHP_OS_FAMILY === 'Windows') {
+            $logFile = storage_path('logs/harness-worker.log');
             $command = 'start "" /B '.escapeshellarg($php)
                 .' -d '.escapeshellarg('sys_temp_dir='.storage_path('framework'))
                 .' '.escapeshellarg(base_path('artisan'))
-                .' harness:drain '.escapeshellarg((string) $run).' <NUL >NUL 2>&1';
-            exec($command, $output, $exitCode);
+                .' harness:drain '.escapeshellarg((string) $run).' <NUL >>'.escapeshellarg($logFile).' 2>&1';
+            $handle = @popen($command, 'r');
 
-            if ($exitCode !== 0) {
+            if ($handle === false) {
                 throw new \RuntimeException('Gagal memulai worker harness lokal.');
             }
+
+            pclose($handle);
 
             return;
         }

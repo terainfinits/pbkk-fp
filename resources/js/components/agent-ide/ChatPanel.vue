@@ -326,6 +326,14 @@ async function submit() {
                     >
                     <button
                         type="submit"
+                        :title="
+                            blockedReason ||
+                            (missingApiKey
+                                ? `Isi API Key ${currentProviderConfig.label} terlebih dahulu`
+                                : !prompt.trim()
+                                  ? 'Tulis instruksi terlebih dahulu'
+                                  : 'Kirim instruksi ke agent')
+                        "
                         :disabled="
                             !!blockedReason || missingApiKey || !prompt.trim()
                         "

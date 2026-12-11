@@ -1,11 +1,28 @@
 <script setup lang="ts">
-defineProps<{
+import { computed } from 'vue';
+
+const props = defineProps<{
     run: {
+        status?: string;
+        changes?: { path: string }[];
         plan: { goal: string; files: string[]; steps: string[]; criteria: { description: string; check: string }[] } | null;
         evidence: { summary: string; evidence: string[] } | null;
         checks: Record<string, { revision: string; exit_code: number }>;
     };
 }>();
+
+const fallbackSummary = computed(() => {
+    if (props.run.evidence?.summary) return null;
+    const count = props.run.changes?.length ?? 0;
+    if (count === 0) return null;
+    if (props.run.status === 'applied') {
+        return `Perubahan pada ${count} berkas telah berhasil diterapkan ke proyek Anda.`;
+    }
+    if (props.run.status === 'review' || props.run.status === 'verified') {
+        return `Agen telah menyiapkan perubahan pada ${count} berkas. Tinjau setiap blok perubahan di editor sebelah kiri, lalu pilih Terima atau Tolak.`;
+    }
+    return null;
+});
 </script>
 
 <template>
@@ -89,13 +106,19 @@ defineProps<{
                     </div>
                 </details>
 
-                <!-- Ringkasan Penyelesaian & Hasil Checks -->
-                <p
-                    v-if="run.evidence"
-                    class="rounded-lg border border-emerald-500/20 bg-emerald-950/15 px-2.5 py-2 text-[11px] leading-relaxed text-slate-200"
+                <!-- Ringkasan Penyelesaian Bahasa Indonesia yang Jelas untuk End User -->
+                <div
+                    v-if="run.evidence?.summary || fallbackSummary"
+                    class="space-y-1 rounded-lg border border-emerald-500/25 bg-emerald-950/15 px-3 py-2.5 text-xs leading-relaxed text-slate-200"
                 >
-                    {{ run.evidence.summary }}
-                </p>
+                    <div class="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+                        <i class="fa-solid fa-circle-check text-[10px]"></i>
+                        <span>Ringkasan Hasil</span>
+                    </div>
+                    <p class="text-[11px] leading-relaxed text-slate-200">
+                        {{ run.evidence?.summary || fallbackSummary }}
+                    </p>
+                </div>
 
                 <div
                     v-if="Object.keys(run.checks).length"

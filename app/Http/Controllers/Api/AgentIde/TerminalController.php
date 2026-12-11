@@ -17,10 +17,17 @@ class TerminalController extends Controller
 
     public function createSession(Request $request): JsonResponse
     {
-        $session = $this->terminalService->createSession(
-            $request->user()
-        );
+        try {
+            $session = $this->terminalService->createSession(
+                $request->user()
+            );
 
-        return response()->json($session);
+            return response()->json($session);
+        } catch (\RuntimeException $e) {
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 503);
+        }
     }
 }

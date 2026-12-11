@@ -262,12 +262,15 @@ body {
     flex-shrink: 0;
 }
 
-/* Ensure chat panel content doesn't overflow */
+/* Ensure chat panel content doesn't overflow without adding stray horizontal scrollbars on labels */
 .chat-panel .flex-1,
 .chat-panel pre,
 .chat-panel code {
     min-width: 0;
     max-width: 100%;
+}
+
+.chat-panel pre {
     overflow-x: auto;
 }
 
