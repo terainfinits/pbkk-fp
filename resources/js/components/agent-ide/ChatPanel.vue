@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { providers, readStoredApiKey } from '@/lib/aiProviders';
 
 export type AgentStartOptions = {
     provider: string;
@@ -7,79 +8,26 @@ export type AgentStartOptions = {
     apiKey: string;
 };
 
+/** normal = the coding agent; compare = one prompt sent to several models. */
+export type ChatMode = 'normal' | 'compare';
+
 const props = defineProps<{
     blockedReason: string;
     startAgent: (text: string, options: AgentStartOptions) => Promise<boolean>;
+    mode: ChatMode;
 }>();
+const emit = defineEmits<{ 'update:mode': [mode: ChatMode] }>();
+
+const modes: { id: ChatMode; label: string; icon: string; title: string }[] = [
+    { id: 'normal', label: 'Normal', icon: 'fa-wand-magic-sparkles', title: 'Coding agent dengan satu model' },
+    { id: 'compare', label: 'Bandingkan', icon: 'fa-code-compare', title: 'Kirim satu prompt ke beberapa model' },
+];
 
 const ide = inject<{
     openSettings?: () => void;
     state?: { toggleChat?: () => void };
 } | undefined>('ide', undefined);
 const prompt = ref('');
-
-type ProviderConfig = {
-    id: string;
-    label: string;
-    requiresKey: boolean;
-    models: string[];
-};
-
-const providers: ProviderConfig[] = [
-    {
-        id: 'senopati',
-        label: 'Senopati (ITS)',
-        requiresKey: false,
-        models: ['qwen3:14b', 'qwen2.5-coder:14b', 'llama3.3:70b'],
-    },
-    {
-        id: 'gemini',
-        label: 'Google Gemini',
-        requiresKey: true,
-        models: ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.5-flash'],
-    },
-    {
-        id: 'gpt',
-        label: 'OpenAI (ChatGPT)',
-        requiresKey: true,
-        models: ['gpt-4o-mini', 'gpt-4o', 'o4-mini'],
-    },
-    {
-        id: 'claude',
-        label: 'Anthropic (Claude)',
-        requiresKey: true,
-        models: [
-            'claude-sonnet-4-20250514',
-            'claude-3-7-sonnet-latest',
-            'claude-3-5-haiku-latest',
-        ],
-    },
-    {
-        id: 'deepseek',
-        label: 'DeepSeek',
-        requiresKey: true,
-        models: ['deepseek-chat', 'deepseek-reasoner'],
-    },
-    {
-        id: 'kimi',
-        label: 'Moonshot Kimi',
-        requiresKey: true,
-        models: ['moonshot-v1-8k', 'moonshot-v1-32k'],
-    },
-    {
-        id: 'ollama_cloud',
-        label: 'Ollama / Cloud',
-        requiresKey: false,
-        models: [
-            'gemma4:e4b',
-            'gemma4:12b',
-            'gemma4:31b-cloud',
-            'glm-5.3-flash:cloud',
-            'treyleo16/kimi-k3',
-            'qwen3-coder:480b-cloud',
-        ],
-    },
-];
 
 const selectedProvider = ref('senopati');
 const selectedModel = ref('qwen3:14b');
@@ -94,14 +42,7 @@ const currentProviderConfig = computed(
 
 const storedApiKey = computed(() => {
     void keyRevision.value;
-    if (typeof localStorage === 'undefined') return '';
-    try {
-        return (
-            localStorage.getItem('agent_key_' + selectedProvider.value) || ''
-        ).trim();
-    } catch {
-        return '';
-    }
+    return readStoredApiKey(selectedProvider.value);
 });
 
 const missingApiKey = computed(
@@ -175,6 +116,21 @@ onBeforeUnmount(() => {
     window.removeEventListener('ide:keys-updated', refreshKeys);
 });
 
+/** Lets compare mode hand a model over to normal mode. */
+function selectModel(provider: string, model: string) {
+    const cfg = providers.find((p) => p.id === provider);
+    if (!cfg) return;
+    selectedProvider.value = provider;
+    if (cfg.models.includes(model)) {
+        selectedModel.value = model;
+        useCustomModel.value = false;
+    } else {
+        customModel.value = model;
+        useCustomModel.value = true;
+    }
+}
+defineExpose({ selectModel });
+
 async function submit() {
     const text = prompt.value;
     if (props.blockedReason || missingApiKey.value || !text.trim()) return;
@@ -194,34 +150,68 @@ async function submit() {
         <header
             class="flex h-10 shrink-0 items-center justify-between border-b border-slate-800 bg-[#0d1322] px-3.5"
         >
-            <div class="flex items-center gap-2">
+            <div class="flex min-w-0 items-center gap-2">
                 <span
-                    class="flex h-5 w-5 items-center justify-center rounded-md border border-indigo-500/30 bg-indigo-600/20 text-indigo-400"
+                    class="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-indigo-500/30 bg-indigo-600/20 text-indigo-400"
                 >
                     <i
-                        class="fa-solid fa-wand-magic-sparkles text-[10px]"
+                        class="fa-solid text-[10px]"
+                        :class="mode === 'compare' ? 'fa-code-compare' : 'fa-wand-magic-sparkles'"
                         aria-hidden="true"
                     ></i>
                 </span>
-                <h2 class="text-xs font-semibold tracking-wide text-slate-200">
-                    Coding Agent
+                <h2 class="truncate text-xs font-semibold tracking-wide text-slate-200">
+                    {{ mode === 'compare' ? 'Bandingkan Model' : 'Coding Agent' }}
                 </h2>
             </div>
-            <button
-                type="button"
-                title="Sembunyikan panel Coding Agent (Alt+A)"
-                aria-label="Sembunyikan panel Coding Agent"
-                class="inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
-                @click="ide?.state?.toggleChat?.()"
-            >
-                <i class="fa-solid fa-xmark text-xs"></i>
-            </button>
+            <div class="flex shrink-0 items-center gap-1.5">
+                <div
+                    role="radiogroup"
+                    aria-label="Mode panel"
+                    class="flex rounded-md border border-slate-700/90 bg-[#0e1424] p-0.5"
+                >
+                    <button
+                        v-for="m in modes"
+                        :key="m.id"
+                        type="button"
+                        role="radio"
+                        :aria-checked="mode === m.id"
+                        :title="m.title"
+                        class="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition"
+                        :class="
+                            mode === m.id
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-slate-400 hover:text-slate-200'
+                        "
+                        @click="emit('update:mode', m.id)"
+                    >
+                        <i class="fa-solid text-[9px]" :class="m.icon" aria-hidden="true"></i>
+                        {{ m.label }}
+                    </button>
+                </div>
+                <button
+                    type="button"
+                    title="Sembunyikan panel Coding Agent (Alt+A)"
+                    aria-label="Sembunyikan panel Coding Agent"
+                    class="inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
+                    @click="ide?.state?.toggleChat?.()"
+                >
+                    <i class="fa-solid fa-xmark text-xs"></i>
+                </button>
+            </div>
         </header>
 
-        <slot name="agent" />
+        <!-- v-show, not v-if: switching modes must not tear down a running agent or clear compare results -->
+        <div v-show="mode === 'normal'" class="flex min-h-0 flex-1 flex-col">
+            <slot name="agent" />
+        </div>
+        <div v-show="mode === 'compare'" class="flex min-h-0 flex-1 flex-col">
+            <slot name="compare" />
+        </div>
 
         <!-- Prompt input + Provider & Model Selector -->
         <form
+            v-show="mode === 'normal'"
             class="space-y-2 border-t border-slate-800 bg-[#090d16] p-2.5"
             @submit.prevent="submit"
         >

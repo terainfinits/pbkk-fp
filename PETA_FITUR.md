@@ -16,6 +16,7 @@ Klien lain juga bisa mengirim pertanyaan langsung ke Laravel melalui `POST /api/
 | **Edit dan tinjau perubahan** | [EditorPane.vue](resources/js/components/agent-ide/EditorPane.vue), [DiffViewer.vue](resources/js/components/agent-ide/DiffViewer.vue), [ChatPanel.vue](resources/js/components/agent-ide/ChatPanel.vue), [FileController.php](app/Http/Controllers/Api/AgentIde/FileController.php) | Editor membuka dan menyimpan isi file. Usulan kode dari chat dapat dibandingkan dengan isi lama sebelum diterapkan. |
 | **Chat asisten di IDE** | [ChatPanel.vue](resources/js/components/agent-ide/ChatPanel.vue), [ChatController.php](app/Http/Controllers/Api/AgentIde/ChatController.php), [AgentContextBuilder.php](app/Services/AgentIde/AgentContextBuilder.php), [LlmProviderService.php](app/Services/AgentIde/LlmProviderService.php), [AgentResponseFormatter.php](app/Services/AgentIde/AgentResponseFormatter.php), [FallbackAgentResponder.php](app/Services/AgentIde/FallbackAgentResponder.php) | Panel mengirim prompt dan konteks editor ke `/ide/api/agent/prompt`. Controller memilih provider atau respons cadangan, lalu menyimpan percakapan. |
 | **Riwayat chat IDE** | [ChatPanel.vue](resources/js/components/agent-ide/ChatPanel.vue), [ChatController.php](app/Http/Controllers/Api/AgentIde/ChatController.php), [ChatSessionController.php](app/Http/Controllers/Api/AgentIde/ChatSessionController.php), [ChatSession.php](app/Models/ChatSession.php), [ChatMessage.php](app/Models/ChatMessage.php) | ChatController menulis pesan ke sesi pengguna. ChatSessionController melayani daftar, pencarian, buka kembali, ubah, hapus, dan ekspor sesi. |
+| **Mode bandingkan model** | [ComparePanel.vue](resources/js/components/agent-ide/ComparePanel.vue), [CompareController.php](app/Http/Controllers/Api/AgentIde/CompareController.php), [ModelComparisonService.php](app/Services/AgentIde/ModelComparisonService.php), [CompareCodeChecker.php](app/Services/AgentIde/CompareCodeChecker.php), [AnswerJudgeService.php](app/Services/AgentIde/AnswerJudgeService.php), [Comparison.php](app/Models/Comparison.php) | Tombol **Bandingkan** di header panel chat mengganti mode. Satu prompt dikirim paralel ke model-model yang API key-nya tersedia (`/ide/api/compare/{id}/run`); model tanpa key dilewati. Kode di tiap jawaban di-lint dengan `LintService` dan dijalankan di sandbox `KernelRunnerService` (`/check`). Satu atau dua model penilai memberi skor rubrik secara anonim dua putaran (`/judge`); skor akhir = 60% penilai + 40% cek kode. Pengguna bisa memilih jawaban terbaik (`/vote`), membuka riwayat, dan melihat statistik per model serta seberapa sering penilai setuju dengan pilihannya (`/stats`). |
 | **Terminal dan eksekusi kode** | [TerminalDrawer.vue](resources/js/components/agent-ide/TerminalDrawer.vue), [HeaderNav.vue](resources/js/components/agent-ide/HeaderNav.vue), [TerminalController.php](app/Http/Controllers/Api/AgentIde/TerminalController.php), [TerminalService.php](app/Services/AgentIde/TerminalService.php), [KernelController.php](app/Http/Controllers/Api/AgentIde/KernelController.php), [KernelRunnerService.php](app/Services/AgentIde/KernelRunnerService.php) | Perintah terminal masuk ke `/ide/api/terminal/execute`. Aksi menjalankan kode memakai `/ide/api/code/run`. Hasilnya dapat dilihat di panel terminal. |
 | **Chat melalui API bertoken** | [api.php](routes/api.php), [User.php](app/Models/User.php), [ChatAiRequest.php](app/Http/Requests/ChatAiRequest.php), [ChatAiController.php](app/Http/Controllers/Api/ChatAiController.php), [ChatAiService.php](app/Services/ChatAiService.php), [ChatAiResource.php](app/Http/Resources/ChatAiResource.php) | Klien mengirim Bearer token dan prompt ke `/api/chat-ai`. Sanctum memeriksa token, Form Request memvalidasi teks, lalu service meminta jawaban Ollama dengan fallback Senopati. Resource membentuk JSON untuk klien. |
 | **Log penggunaan API** | [ChatAiController.php](app/Http/Controllers/Api/ChatAiController.php), [AiChatLog.php](app/Models/AiChatLog.php), [2026_11_13_000002_create_ai_chat_logs_table.php](database/migrations/2026_11_13_000002_create_ai_chat_logs_table.php) | Setiap jawaban sukses disimpan bersama user, prompt, model, dan jumlah token jika tersedia. ID log dikembalikan sebagai `session_id`. Riwayat IDE memakai tabel sesi dan pesan tersendiri. |
@@ -114,6 +115,33 @@ Kluster ini menyajikan setiap proyek sebagai situs di `/site/{id}/`. `index.php`
 - [tests/Feature/IdePromptTest.php](tests/Feature/IdePromptTest.php)
 - [tests/Unit/AgentFilesTest.php](tests/Unit/AgentFilesTest.php)
 - [config/services.php](config/services.php)
+
+### Mode bandingkan model
+
+- [resources/js/components/agent-ide/ComparePanel.vue](resources/js/components/agent-ide/ComparePanel.vue)
+- [resources/js/components/agent-ide/CompareResultCard.vue](resources/js/components/agent-ide/CompareResultCard.vue)
+- [resources/js/components/agent-ide/CompareJudgeSettings.vue](resources/js/components/agent-ide/CompareJudgeSettings.vue)
+- [resources/js/components/agent-ide/CompareHistory.vue](resources/js/components/agent-ide/CompareHistory.vue)
+- [resources/js/components/agent-ide/CompareStats.vue](resources/js/components/agent-ide/CompareStats.vue)
+- [resources/js/lib/compare.ts](resources/js/lib/compare.ts)
+- [resources/js/lib/aiProviders.ts](resources/js/lib/aiProviders.ts)
+- [app/Http/Controllers/Api/AgentIde/CompareController.php](app/Http/Controllers/Api/AgentIde/CompareController.php)
+- [app/Services/AgentIde/ModelComparisonService.php](app/Services/AgentIde/ModelComparisonService.php)
+- [app/Services/AgentIde/CompareCodeChecker.php](app/Services/AgentIde/CompareCodeChecker.php)
+- [app/Services/AgentIde/AnswerJudgeService.php](app/Services/AgentIde/AnswerJudgeService.php)
+- [app/Models/Comparison.php](app/Models/Comparison.php)
+- [app/Models/ComparisonAnswer.php](app/Models/ComparisonAnswer.php)
+- [database/migrations/2026_12_10_000000_create_comparisons_tables.php](database/migrations/2026_12_10_000000_create_comparisons_tables.php)
+- [config/chat_ai.php](config/chat_ai.php)
+- [tests/Feature/IdeCompareTest.php](tests/Feature/IdeCompareTest.php)
+- [tests/Feature/IdeCompareJudgeTest.php](tests/Feature/IdeCompareJudgeTest.php)
+- [tests/Feature/IdeCompareHistoryTest.php](tests/Feature/IdeCompareHistoryTest.php)
+- [tests/Feature/AnswerJudgeServiceTest.php](tests/Feature/AnswerJudgeServiceTest.php)
+- [tests/Feature/CompareCodeCheckerTest.php](tests/Feature/CompareCodeCheckerTest.php)
+- [tests/Feature/LlmProviderUsageTest.php](tests/Feature/LlmProviderUsageTest.php)
+- [tests/Feature/LlmProviderOptionsTest.php](tests/Feature/LlmProviderOptionsTest.php)
+- [tests/Support/FakeJudge.php](tests/Support/FakeJudge.php)
+- [tests/Support/CompareFixtures.php](tests/Support/CompareFixtures.php)
 
 ### Riwayat dan ekspor percakapan
 

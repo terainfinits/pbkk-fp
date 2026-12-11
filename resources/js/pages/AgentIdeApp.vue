@@ -5,11 +5,12 @@ connect with ../components/agent-ide/HarnessPanel.vue, ../components/agent-ide/H
 connect with ../components/agent-ide/SidebarExplorer.vue, ../components/agent-ide/ToastStack.vue, ../composables/useIdeApi.ts
 connect with ../composables/useIdeState.ts -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, provide, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import HeaderNav from '@/components/agent-ide/HeaderNav.vue';
 import SidebarExplorer from '@/components/agent-ide/SidebarExplorer.vue';
 import EditorPane from '@/components/agent-ide/EditorPane.vue';
-import ChatPanel from '@/components/agent-ide/ChatPanel.vue';
+import ChatPanel, { type ChatMode } from '@/components/agent-ide/ChatPanel.vue';
+import ComparePanel from '@/components/agent-ide/ComparePanel.vue';
 import HarnessPanel from '@/components/agent-ide/HarnessPanel.vue';
 import SettingsModal from '@/components/agent-ide/SettingsModal.vue';
 import CreateModal from '@/components/agent-ide/CreateModal.vue';
@@ -33,9 +34,11 @@ const props = withDefaults(
         projects: Project[];
         owner: number;
         routes?: Partial<IdeRoutes>;
+        senopatiConfigured?: boolean;
     }>(),
     {
         routes: () => ({}),
+        senopatiConfigured: false,
     },
 );
 
@@ -135,6 +138,32 @@ async function startAgent(
     options?: { provider?: string; model?: string; apiKey?: string },
 ) {
     return (await harness.value?.start(text, options)) ?? false;
+}
+
+const CHAT_MODE_KEY = 'agent_chat_mode';
+function savedChatMode(): ChatMode {
+    try {
+        return localStorage.getItem(CHAT_MODE_KEY) === 'compare'
+            ? 'compare'
+            : 'normal';
+    } catch {
+        return 'normal';
+    }
+}
+const chatMode = ref<ChatMode>(savedChatMode());
+watch(chatMode, (mode) => {
+    try {
+        localStorage.setItem(CHAT_MODE_KEY, mode);
+    } catch {
+        // storage blocked; the mode still applies for this visit
+    }
+});
+
+// "Pakai di Normal" on a compare card: back to the agent with that model selected.
+const chatPanel = ref<InstanceType<typeof ChatPanel>>();
+function useModelInNormal(provider: string, model: string) {
+    chatMode.value = 'normal';
+    chatPanel.value?.selectModel(provider, model);
 }
 
 const isCreateOpen = ref(false);
@@ -245,11 +274,19 @@ onBeforeUnmount(() => {
         <div class="flex flex-1 overflow-hidden">
             <SidebarExplorer v-show="state.isExplorerOpen.value" />
             <EditorPane />
+            <!-- Compare mode widens the panel so answers fit side by side. -->
             <section
                 v-show="state.isChatOpen.value"
-                class="flex w-[clamp(300px,28vw,420px)] min-w-0 shrink-0 flex-col"
+                class="flex min-w-0 shrink-0 flex-col"
+                :class="
+                    chatMode === 'compare'
+                        ? 'w-[clamp(320px,62vw,1280px)]'
+                        : 'w-[clamp(300px,28vw,420px)]'
+                "
             >
                 <ChatPanel
+                    ref="chatPanel"
+                    v-model:mode="chatMode"
                     :blocked-reason="
                         harness?.blockedReason ?? 'Menyiapkan proyek…'
                     "
@@ -267,7 +304,13 @@ onBeforeUnmount(() => {
                             @applied="refreshFiles"
                             class="min-h-0 !w-full flex-1"
                         /> </template
-                ></ChatPanel>
+                    ><template #compare
+                        ><ComparePanel
+                            :senopati-configured="props.senopatiConfigured"
+                            class="min-h-0 flex-1"
+                            @use-model="useModelInNormal"
+                    /></template>
+                </ChatPanel>
             </section>
         </div>
 

@@ -27,6 +27,15 @@ Jalankan server pengembangan (misalnya via Laravel Herd atau `php artisan serve`
      ```
   3. Ubah `IDE_RUNNER_OPTIONAL=false` pada `.env` lalu jalankan `php artisan config:clear`.
 
+### Mode Bandingkan Model
+Di `/ide`, tombol **Bandingkan** di header panel chat membuka mode untuk mengirim satu prompt ke beberapa model sekaligus (maksimal 6). Hanya provider yang sudah punya API key yang ikut; Senopati juga bisa memakai `SENOPATI_API_KEY` dari server.
+
+- Setiap jawaban menampilkan waktu respons dan jumlah token. Isi tabel `prices` di `config/chat_ai.php` (USD per 1 juta token) untuk menampilkan perkiraan biaya.
+- Blok kode terbesar di tiap jawaban di-lint dan dijalankan di sandbox Docker. Build image sandbox dengan `composer docker:build`; tanpa image itu, cek jalan ditandai "tidak dihitung", bukan gagal.
+- Satu atau dua model penilai memberi **Skor kualitas 0–100** berdasarkan rubrik (Umum, Kode, Penjelasan, atau bobot sendiri). Penilai melihat jawaban secara anonim, menilai dua kali dengan urutan dibalik, dan skor akhir = 60% penilai + 40% hasil cek kode.
+- Tandai jawaban terbaik menurutmu dengan **Pilih terbaik**. Tab **Statistik** menunjukkan rata-rata skor per model dan seberapa sering penilai AI setuju dengan pilihanmu. Tab **Riwayat** membuka perbandingan sebelumnya.
+- Jalankan dev server dengan `PHP_CLI_SERVER_WORKERS=4` (sudah ada di `.env.example`, hapus tanda `#`) agar permintaan ke tiap model berjalan paralel.
+
 ## Secure LLM Chat API Hub
 
 API khusus tugas menggunakan Sanctum Bearer token, FormRequest, API Resource,
