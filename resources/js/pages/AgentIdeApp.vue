@@ -194,6 +194,9 @@ function handleGlobalShortcut(e: KeyboardEvent) {
     } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         state.toggleChat();
+    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === '`') {
+        e.preventDefault();
+        window.dispatchEvent(new Event('ide:toggle-terminal'));
     }
 }
 
@@ -202,7 +205,8 @@ onMounted(() => {
         (window as any).IdeRoutes = routes;
         window.addEventListener('keydown', handleGlobalShortcut);
     }
-    state.statusMessage.value = 'Project ready';
+    state.statusMessage.value = 'Siap';
+    state.agentStatusLabel.value = 'Agen Siap';
 });
 
 onBeforeUnmount(() => {
@@ -272,16 +276,16 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="flex flex-1 overflow-hidden">
-            <SidebarExplorer v-show="state.isExplorerOpen.value" />
+            <SidebarExplorer v-show="state.isExplorerOpen.value && chatMode !== 'compare'" />
             <EditorPane />
-            <!-- Compare mode widens the panel so answers fit side by side. -->
+            <!-- Compare mode auto-hides Explorer so both editor and comparison cards stay legible. -->
             <section
                 v-show="state.isChatOpen.value"
                 class="flex min-w-0 shrink-0 flex-col"
                 :class="
                     chatMode === 'compare'
-                        ? 'w-[clamp(320px,62vw,1280px)]'
-                        : 'w-[clamp(300px,28vw,420px)]'
+                        ? 'w-[clamp(440px,54vw,960px)]'
+                        : 'w-[clamp(300px,27vw,410px)]'
                 "
             >
                 <ChatPanel

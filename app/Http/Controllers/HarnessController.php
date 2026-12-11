@@ -16,7 +16,13 @@ class HarnessController extends Controller
 {
     public function index(Request $request)
     {
-        $spaces = DB::table('workspaces')->where('user_id', $request->user()->id)->get(['id', 'name']);
+        $uid = $request->user()->id;
+        $spaces = DB::table('workspaces')
+            ->where(function ($q) use ($uid) {
+                $q->where('user_id', $uid)
+                    ->orWhereIn('id', DB::table('project_members')->where('user_id', $uid)->select('workspace_id'));
+            })
+            ->get(['id', 'name']);
         foreach ($spaces as $space) {
             $space->latest = DB::table('agent_runs')->where('workspace_id', $space->id)->max('id');
         }
@@ -44,7 +50,7 @@ class HarnessController extends Controller
             abort(422, 'Masukkan API Key untuk provider ini di menu API Keys terlebih dahulu.');
         }
         $encryptedKey = $apiKey !== null ? Crypt::encryptString($apiKey) : null;
-        $space = DB::table('workspaces')->where('user_id', $request->user()->id)->find($workspace);
+        $space = app(\App\Services\AgentIde\Projects::class)->accessibleWorkspace($workspace);
         abort_unless($space, 404);
         $reason = app(\App\Services\AgentIde\Projects::class)->reason($space->path, $space->image);
         abort_if($reason !== null, 409, $reason ?? '');
@@ -92,15 +98,20 @@ class HarnessController extends Controller
 
     public function history(Request $request, int $workspace)
     {
-        abort_unless(DB::table('workspaces')->where('user_id', $request->user()->id)->where('id', $workspace)->exists(), 404);
+        abort_unless(app(\App\Services\AgentIde\Projects::class)->accessibleWorkspace($workspace), 404);
         return response()->json(DB::table('agent_runs')->where('workspace_id', $workspace)->orderByDesc('id')
             ->simplePaginate(20, ['id', 'task', 'status']));
     }
 
     private function owned(Request $request, int $id): object
     {
+        $uid = $request->user()->id;
         $run = DB::table('agent_runs')->join('workspaces', 'workspaces.id', '=', 'agent_runs.workspace_id')
-            ->where('workspaces.user_id', $request->user()->id)->where('agent_runs.id', $id)
+            ->where('agent_runs.id', $id)
+            ->where(function ($q) use ($uid) {
+                $q->where('workspaces.user_id', $uid)
+                    ->orWhereIn('workspaces.id', DB::table('project_members')->where('user_id', $uid)->select('workspace_id'));
+            })
             ->select('agent_runs.*', 'workspaces.path')->first();
         abort_unless($run, 404);
         return $run;
@@ -172,30 +183,50 @@ class HarnessController extends Controller
                 try {
                     $partialFiles = $request->input('files');
                     if (is_array($partialFiles)) {
-                        $allowedPaths = array_column(json_decode($row->changes ?? '[]', true) ?: [], 'path');
+                        $changesMap = [];
+                        foreach (json_decode($row->changes ?? '[]', true) ?: [] as $chg) {
+                            if (is_array($chg) && isset($chg['path'])) {
+                                $changesMap[$chg['path']] = $chg;
+                            }
+                        }
                         $root = realpath($row->path);
                         if (!$root) {
                             throw new \RuntimeException('Workspace tidak ditemukan.');
                         }
-                        foreach ($partialFiles as $item) {
-                            $relPath = is_array($item) ? (string) ($item['path'] ?? '') : '';
-                            $content = is_array($item) ? ($item['content'] ?? null) : null;
-                            if ($relPath === '' || !is_string($content) || !in_array($relPath, $allowedPaths, true)) {
-                                throw new \RuntimeException('Daftar perubahan parsial tidak valid.');
+                        $lock = fopen(storage_path('framework/folder-'.hash('sha256', $root).'.lock'), 'c');
+                        if (!$lock || !flock($lock, LOCK_EX)) {
+                            throw new \RuntimeException('Workspace sedang digunakan.');
+                        }
+                        try {
+                            foreach ($partialFiles as $item) {
+                                $relPath = is_array($item) ? (string) ($item['path'] ?? '') : '';
+                                $content = is_array($item) ? ($item['content'] ?? null) : null;
+                                if ($relPath === '' || !is_string($content) || !array_key_exists($relPath, $changesMap)) {
+                                    throw new \RuntimeException('Daftar perubahan parsial tidak valid.');
+                                }
+                                if (str_contains($relPath, '..') || str_starts_with($relPath, '/')) {
+                                    throw new \RuntimeException('Path tidak valid.');
+                                }
+                                $changeMeta = $changesMap[$relPath];
+                                $wasNew = ($changeMeta['before'] ?? null) === null || ($changeMeta['before'] ?? '') === '';
+                                $target = $root.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $relPath);
+                                // Skip creating an empty 0-byte file if the user rejected all hunks of a newly proposed file.
+                                if ($wasNew && $content === '' && !file_exists($target)) {
+                                    continue;
+                                }
+                                $parent = dirname($target);
+                                \Illuminate\Support\Facades\File::ensureDirectoryExists($parent);
+                                $realParent = realpath($parent);
+                                if (!$realParent || ($realParent !== $root && !str_starts_with($realParent, $root.DIRECTORY_SEPARATOR))) {
+                                    throw new \RuntimeException('Target file di luar workspace.');
+                                }
+                                if (file_put_contents($target, $content) === false) {
+                                    throw new \RuntimeException("Gagal menulis file {$relPath}.");
+                                }
                             }
-                            if (str_contains($relPath, '..') || str_starts_with($relPath, '/')) {
-                                throw new \RuntimeException('Path tidak valid.');
-                            }
-                            $target = $root.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $relPath);
-                            $parent = dirname($target);
-                            \Illuminate\Support\Facades\File::ensureDirectoryExists($parent);
-                            $realParent = realpath($parent);
-                            if (!$realParent || ($realParent !== $root && !str_starts_with($realParent, $root.DIRECTORY_SEPARATOR))) {
-                                throw new \RuntimeException('Target file di luar workspace.');
-                            }
-                            if (file_put_contents($target, $content) === false) {
-                                throw new \RuntimeException("Gagal menulis file {$relPath}.");
-                            }
+                        } finally {
+                            flock($lock, LOCK_UN);
+                            fclose($lock);
                         }
                     } else {
                         if ($row->revision !== hash('sha256', (string) $row->patch)) {

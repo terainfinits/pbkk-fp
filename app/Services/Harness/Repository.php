@@ -12,9 +12,46 @@ use Symfony\Component\Process\Process;
 
 class Repository
 {
+    private ?string $gitBinary = null;
+
+    public function resolveGitBinary(): string
+    {
+        if ($this->gitBinary !== null) {
+            return $this->gitBinary;
+        }
+
+        $configured = config('services.git_binary') ?: env('GIT_BINARY');
+        if (is_string($configured) && trim($configured) !== '' && is_file(trim($configured))) {
+            return $this->gitBinary = trim($configured);
+        }
+
+        $finder = new \Symfony\Component\Process\ExecutableFinder();
+        $found = $finder->find('git');
+        if (is_string($found) && $found !== '') {
+            return $this->gitBinary = $found;
+        }
+
+        if (PHP_OS_FAMILY === 'Windows') {
+            $candidates = [
+                'C:\Program Files\Git\cmd\git.exe',
+                'D:\Program Files\Git\cmd\git.exe',
+                'C:\Program Files (x86)\Git\cmd\git.exe',
+                'C:\Program Files\Git\bin\git.exe',
+                'D:\Program Files\Git\bin\git.exe',
+            ];
+            foreach ($candidates as $candidate) {
+                if (is_file($candidate)) {
+                    return $this->gitBinary = $candidate;
+                }
+            }
+        }
+
+        return $this->gitBinary = 'git';
+    }
+
     public function git(string $dir, array $args, ?string $input = null): string
     {
-        $process = new Process(['git', '-c', 'core.hooksPath='.storage_path('framework/disabled-hooks'), '-c', 'core.fsmonitor=false', ...$args], $dir);
+        $process = new Process([$this->resolveGitBinary(), '-c', 'core.hooksPath='.storage_path('framework/disabled-hooks'), '-c', 'core.fsmonitor=false', ...$args], $dir);
         $process->setInput($input)->setTimeout(30)->mustRun();
 
         return $process->getOutput();

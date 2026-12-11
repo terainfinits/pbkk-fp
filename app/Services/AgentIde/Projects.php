@@ -71,7 +71,11 @@ class Projects
             if (!is_readable($path) || !is_writable($path)) return 'Folder IDE tidak dapat dibaca atau ditulis.';
             try {
                 $this->repo->git($path, ['--version']);
-            } catch (\RuntimeException) {
+            } catch (\RuntimeException $e) {
+                \Illuminate\Support\Facades\Log::warning('Git probe failed in Projects::reason', [
+                    'path' => $path,
+                    'error' => $e->getMessage(),
+                ]);
                 return 'Git tidak dapat dijalankan oleh Laravel.';
             }
             if (config('services.ide_runner_optional')) {

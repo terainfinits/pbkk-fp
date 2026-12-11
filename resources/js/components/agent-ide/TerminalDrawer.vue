@@ -16,9 +16,10 @@ const terminalContainer = ref<HTMLDivElement | null>(null);
 const outputRef = ref<HTMLDivElement | null>(null);
 
 const activeTab = ref<'shell' | 'kernel' | 'problems'>('shell');
-const isMinimized = ref(false);
+const isMinimized = ref(true);
 const execTime = ref<number | null>(null);
-const connectionStatus = ref('Connecting');
+const connectionStatus = ref('Siap');
+let hasAttemptedConnect = false;
 
 const errorCount = computed(() =>
   state.diagnostics.value.filter((d) => d.severity === 'error').length,
@@ -231,13 +232,13 @@ async function connectTerminal() {
     };
   } catch (error) {
     isAuthenticated = false;
-    connectionStatus.value = 'Error';
+    connectionStatus.value = 'Offline';
 
     const message = error instanceof Error
       ? error.message
-      : 'Failed to create terminal session.';
+      : 'Terminal Docker belum aktif.';
 
-    term?.writeln(`\r\n\x1b[31m${message}\x1b[0m`);
+    term?.writeln(`\r\n\x1b[33m${message}\x1b[0m`);
   }
 }
 
@@ -362,14 +363,11 @@ onMounted(() => {
     fitAddon.fit();
   }
 
-  term.writeln('\x1b[90mConnecting to Docker terminal...\x1b[0m');
   term.onData(handleTerminalInput);
-
-  void connectTerminal();
 
   if (terminalContainer.value) {
     resizeObserver = new ResizeObserver(() => {
-      if (activeTab.value === 'shell') {
+      if (!isMinimized.value && activeTab.value === 'shell') {
         fitAddon?.fit();
         sendResize();
       }
@@ -380,8 +378,27 @@ onMounted(() => {
 
   window.addEventListener('ide:kernel-run', handleKernelRun);
   window.addEventListener('ide:open-problems', handleOpenProblems);
+  window.addEventListener('ide:toggle-terminal', toggleTerminalDrawer);
   void loadLinterTools();
 });
+
+function ensureTerminalConnected() {
+  if (hasAttemptedConnect || !term) return;
+  hasAttemptedConnect = true;
+  term.writeln('\x1b[90mMenghubungkan ke terminal proyek...\x1b[0m');
+  void connectTerminal();
+}
+
+function toggleTerminalDrawer() {
+  isMinimized.value = !isMinimized.value;
+}
+
+function selectTab(tab: 'shell' | 'kernel' | 'problems') {
+  activeTab.value = tab;
+  if (isMinimized.value) {
+    isMinimized.value = false;
+  }
+}
 
 onUnmounted(() => {
   isUnmounting = true;
@@ -389,6 +406,7 @@ onUnmounted(() => {
 
   window.removeEventListener('ide:kernel-run', handleKernelRun);
   window.removeEventListener('ide:open-problems', handleOpenProblems);
+  window.removeEventListener('ide:toggle-terminal', toggleTerminalDrawer);
 
   resizeObserver?.disconnect();
 
@@ -402,9 +420,10 @@ onUnmounted(() => {
   term?.dispose();
 });
 
-watch(isMinimized, () => {
+watch(isMinimized, (minimized) => {
   nextTick(() => {
-    if (activeTab.value === 'shell') {
+    if (!minimized && activeTab.value === 'shell') {
+      ensureTerminalConnected();
       fitAddon?.fit();
       sendResize();
     }
@@ -413,7 +432,8 @@ watch(isMinimized, () => {
 
 watch(activeTab, () => {
   nextTick(() => {
-    if (activeTab.value === 'shell') {
+    if (!isMinimized.value && activeTab.value === 'shell') {
+      ensureTerminalConnected();
       fitAddon?.fit();
       sendResize();
       term?.focus();
@@ -433,36 +453,36 @@ watch(activeTab, () => {
     <div class="h-8 bg-[#0d1322] px-3 flex items-center justify-between border-b border-slate-800 text-xs select-none shrink-0">
       <div class="flex items-center gap-1">
         <button
-          class="terminal-tab px-3 py-1 rounded-t flex items-center gap-1.5 font-semibold transition"
-          :class="activeTab === 'shell'
-            ? 'text-slate-200 bg-[#080c14] border border-slate-700 border-b-0 -mb-px relative z-10'
-            : 'text-slate-500 hover:text-slate-300 bg-transparent border border-transparent'"
-          @click="activeTab = 'shell'"
+          class="terminal-tab px-2.5 py-1 rounded-t flex items-center gap-1.5 font-medium transition"
+          :class="!isMinimized && activeTab === 'shell'
+            ? 'text-slate-100 bg-[#080c14] border border-slate-700 border-b-0 -mb-px relative z-10'
+            : 'text-slate-400 hover:text-slate-200 bg-transparent border border-transparent'"
+          @click="selectTab('shell')"
         >
-          <i class="fa-solid fa-terminal text-cyan-400 text-[10px]"></i>
+          <i class="fa-solid fa-terminal text-slate-400 text-[10px]"></i>
           <span>Terminal</span>
         </button>
 
         <button
-          class="terminal-tab px-3 py-1 rounded-t flex items-center gap-1.5 transition"
-          :class="activeTab === 'kernel'
-            ? 'text-slate-200 bg-[#080c14] border border-slate-700 border-b-0 -mb-px relative z-10'
-            : 'text-slate-500 hover:text-slate-300 bg-transparent border border-transparent'"
-          @click="activeTab = 'kernel'"
+          class="terminal-tab px-2.5 py-1 rounded-t flex items-center gap-1.5 font-medium transition"
+          :class="!isMinimized && activeTab === 'kernel'
+            ? 'text-slate-100 bg-[#080c14] border border-slate-700 border-b-0 -mb-px relative z-10'
+            : 'text-slate-400 hover:text-slate-200 bg-transparent border border-transparent'"
+          @click="selectTab('kernel')"
         >
-          <i class="fa-solid fa-microchip text-indigo-400 text-[10px]"></i>
-          <span>Kernel</span>
+          <i class="fa-solid fa-microchip text-slate-400 text-[10px]"></i>
+          <span>Output</span>
         </button>
 
         <button
-          class="terminal-tab px-3 py-1 rounded-t flex items-center gap-1.5 transition"
-          :class="activeTab === 'problems'
-            ? 'text-slate-200 bg-[#080c14] border border-slate-700 border-b-0 -mb-px relative z-10'
-            : 'text-slate-500 hover:text-slate-300 bg-transparent border border-transparent'"
-          @click="activeTab = 'problems'"
+          class="terminal-tab px-2.5 py-1 rounded-t flex items-center gap-1.5 font-medium transition"
+          :class="!isMinimized && activeTab === 'problems'
+            ? 'text-slate-100 bg-[#080c14] border border-slate-700 border-b-0 -mb-px relative z-10'
+            : 'text-slate-400 hover:text-slate-200 bg-transparent border border-transparent'"
+          @click="selectTab('problems')"
         >
-          <i class="fa-solid fa-shield-halved text-amber-400 text-[10px]"></i>
-          <span>Problems</span>
+          <i class="fa-solid fa-shield-halved text-slate-400 text-[10px]"></i>
+          <span>Masalah</span>
           <span
             v-if="totalProblems > 0"
             class="px-1.5 rounded-full font-mono text-[10px] leading-4"
@@ -473,22 +493,22 @@ watch(activeTab, () => {
         </button>
 
         <span
-          v-if="activeTab === 'shell'"
-          class="ml-2 px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-mono"
+          v-if="!isMinimized && activeTab === 'shell'"
+          class="ml-2 hidden sm:inline px-2 py-0.5 rounded bg-slate-800/80 text-slate-300 border border-slate-700/70 text-[10px] font-mono"
         >
           {{ connectionStatus }}
         </span>
 
         <span
-          v-else-if="activeTab === 'kernel'"
-          class="ml-2 px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-mono"
+          v-else-if="!isMinimized && activeTab === 'kernel'"
+          class="ml-2 hidden sm:inline px-2 py-0.5 rounded bg-slate-800/80 text-slate-300 border border-slate-700/70 text-[10px] font-mono"
         >
-          System Kernel Ready
+          Kernel Siap
         </span>
 
         <span
-          v-else
-          class="ml-2 px-2 py-0.5 rounded text-[10px] font-mono border"
+          v-else-if="!isMinimized"
+          class="ml-2 hidden sm:inline px-2 py-0.5 rounded text-[10px] font-mono border"
           :class="
             state.isLinting.value
               ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30'
@@ -497,7 +517,7 @@ watch(activeTab, () => {
                 : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
           "
         >
-          {{ state.isLinting.value ? 'Checking...' : `${errorCount} error, ${warningCount} warning` }}
+          {{ state.isLinting.value ? 'Memeriksa…' : `${errorCount} error, ${warningCount} peringatan` }}
         </span>
 
         <span v-if="execTime !== null" class="text-[10px] text-slate-500 font-mono">
@@ -505,15 +525,17 @@ watch(activeTab, () => {
         </span>
       </div>
 
-      <div class="flex items-center gap-2 text-[11px]">
+      <div class="flex items-center gap-1.5 text-[11px]">
         <button
+          v-if="!isMinimized"
           class="px-2 py-0.5 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition"
           @click="clearActive"
         >
-          <i class="fa-solid fa-trash-can mr-1 text-[10px]"></i> Clear
+          <i class="fa-solid fa-trash-can mr-1 text-[10px]"></i> Bersihkan
         </button>
 
         <button
+          :title="isMinimized ? 'Buka panel bawah (Ctrl+`)' : 'Lipat panel bawah (Ctrl+`)'"
           class="px-2 py-0.5 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition"
           @click="isMinimized = !isMinimized"
         >

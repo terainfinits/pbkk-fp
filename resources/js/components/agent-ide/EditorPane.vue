@@ -21,6 +21,13 @@ const isBrowser = typeof window !== 'undefined';
 
 async function loadMonaco() {
   if (!monaco && isBrowser) {
+    if (!(window as any).MonacoEnvironment) {
+      const noopWorkerSource = 'self.onmessage = function () {};';
+      const workerUrl = URL.createObjectURL(new Blob([noopWorkerSource], { type: 'text/javascript' }));
+      (window as any).MonacoEnvironment = {
+        getWorker: () => new Worker(workerUrl),
+      };
+    }
     const mod = await import('monaco-editor');
     monaco = mod;
   }
@@ -837,8 +844,8 @@ onBeforeUnmount(() => {
       <TerminalDrawer />
 
       <!-- Status Bar -->
-      <div class="h-6 bg-[#090d16] border-t border-slate-800/80 px-3 flex items-center justify-between text-[11px] text-slate-500 shrink-0">
-        <div class="flex items-center gap-3 min-w-0">
+      <div class="h-6 bg-[#090d16] border-t border-slate-800/80 px-3 flex items-center justify-between gap-2 overflow-hidden text-[11px] text-slate-500 shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0 overflow-hidden">
           <button
             v-if="state.gitBranch.value"
             type="button"
@@ -847,13 +854,13 @@ onBeforeUnmount(() => {
             @click="state.openSidebarTab('git')"
           >
             <i class="fa-solid fa-code-branch text-[10px]"></i>
-            <span class="font-mono text-[10px]">{{ state.gitBranch.value }}</span>
+            <span class="font-mono text-[10px] max-w-[90px] truncate">{{ state.gitBranch.value }}</span>
             <span v-if="state.gitChangedCount.value > 0" class="text-amber-400 font-mono text-[10px]">*{{ state.gitChangedCount.value }}</span>
           </button>
-          <span v-if="state.gitBranch.value" class="text-slate-700">|</span>
+          <span v-if="state.gitBranch.value" class="text-slate-700 shrink-0">|</span>
           <button
             type="button"
-            title="Lihat masalah linter (PHPStan, ESLint, Stylelint, HTMLHint)"
+            title="Lihat masalah linter"
             class="flex items-center gap-2 hover:text-slate-200 transition shrink-0"
             @click="openProblemsTab"
           >
@@ -867,16 +874,16 @@ onBeforeUnmount(() => {
             </span>
             <i v-if="state.isLinting.value" class="fa-solid fa-circle-notch fa-spin text-[9px] text-indigo-400"></i>
           </button>
-          <span class="text-slate-700">|</span>
-          <span class="flex items-center gap-1.5 text-emerald-400 shrink-0">
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-            <span>{{ state.agentStatusLabel.value }}</span>
+          <span class="text-slate-700 shrink-0">|</span>
+          <span class="flex items-center gap-1.5 text-emerald-400 min-w-0 truncate">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
+            <span class="truncate">{{ state.agentStatusLabel.value }}</span>
           </span>
-          <span class="text-slate-700 hidden md:inline">|</span>
-          <span class="text-slate-400 truncate hidden md:inline">{{ state.statusMessage.value }}</span>
+          <span class="text-slate-700 hidden lg:inline shrink-0">|</span>
+          <span class="text-slate-400 truncate hidden lg:inline">{{ state.statusMessage.value }}</span>
         </div>
-        <div class="flex items-center gap-3 font-mono text-[10px] shrink-0">
-          <span>{{ charCount }} chars</span>
+        <div class="flex items-center gap-2.5 font-mono text-[10px] shrink-0">
+          <span class="hidden sm:inline">{{ charCount }} karakter</span>
           <span>UTF-8</span>
         </div>
       </div>

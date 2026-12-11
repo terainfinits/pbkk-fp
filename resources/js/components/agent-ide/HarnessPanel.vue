@@ -101,7 +101,8 @@ type ToolMeta = {
 };
 type AgentStep = ToolMeta & {
     turn: number;
-    state: 'thinking' | 'running_tool' | 'done' | 'error';
+    state: 'thinking' | 'running_tool' | 'done' | 'recovered' | 'error';
+    friendlyNote: string | null;
     deferredNote: string | null;
     output: string | null;
     startedAtMs: number | null;
@@ -481,6 +482,49 @@ function describeToolCall(
     };
 }
 
+function humanizeToolIssue(
+    raw: string,
+    targetPath: string | null,
+    isFailedTest: boolean,
+): string {
+    const fileLabel = targetPath ? `berkas ${targetPath}` : 'berkas target';
+    const lower = raw.toLowerCase();
+    if (isFailedTest) {
+        return 'Pemeriksaan otomatis menemukan bagian yang perlu diperbaiki — agen sedang menindaklanjuti.';
+    }
+    if (
+        lower.includes('old\' substring was not found') ||
+        lower.includes('unique exact old substring')
+    ) {
+        return `Mencocokkan ulang posisi baris pada ${fileLabel} — agen mencoba metode penulisan alternatif secara otomatis.`;
+    }
+    if (lower.includes('matched ') && lower.includes(' times')) {
+        return `Memperluas konteks baris yang diedit pada ${fileLabel} agar perubahan lebih tepat.`;
+    }
+    if (
+        lower.includes('belum ada di repository') ||
+        lower.includes('file does not exist')
+    ) {
+        return `${fileLabel} belum ditemukan — agen beralih ke pembuatan berkas baru.`;
+    }
+    if (lower.includes('return a json object') || lower.includes('supported tool')) {
+        return 'Menyesuaikan format perintah internal — mencoba ulang secara otomatis.';
+    }
+    if (lower.includes('already exists in index')) {
+        return `${fileLabel} sudah tersedia — beralih ke mode pembaruan berkas.`;
+    }
+    if (lower.includes('apply --index') || lower.includes('git.exe')) {
+        return 'Menyesuaikan format perubahan kode — beralih ke metode edit langsung.';
+    }
+    if (lower.includes('inspect files and submit a plan first')) {
+        return 'Menyusun rencana pengerjaan terlebih dahulu sebelum mengubah berkas.';
+    }
+    if (lower.includes('file di luar cakupan')) {
+        return 'Memeriksa ulang lokasi berkas di dalam folder proyek.';
+    }
+    return 'Menyesuaikan langkah pengerjaan secara otomatis.';
+}
+
 const steps = computed<AgentStep[]>(() => {
     const current = run.value;
     if (!current) return [];
@@ -553,6 +597,9 @@ const steps = computed<AgentStep[]>(() => {
                 targetBadge: null,
                 metaText: null,
                 subText: retryEv?.message ?? null,
+                friendlyNote: retryEv
+                    ? 'Koneksi model sedang sibuk — mencoba ulang secara otomatis.'
+                    : null,
                 command: null,
                 deferredNote: null,
                 output: null,
@@ -575,6 +622,7 @@ const steps = computed<AgentStep[]>(() => {
                 targetBadge: null,
                 metaText: null,
                 subText: null,
+                friendlyNote: `Tidak dapat menerima respons dari ${providerTitle}. Periksa Kunci API, nama model, atau koneksi internet Anda.`,
                 command: null,
                 deferredNote: null,
                 output: providerFailedEv.message,
@@ -590,7 +638,7 @@ const steps = computed<AgentStep[]>(() => {
             !!deferredEv,
         );
         if (testEvs.length > 0 && !meta.metaText) {
-            meta.metaText = failedTest ? 'tes gagal' : 'tes lulus';
+            meta.metaText = failedTest ? 'perlu perbaikan' : 'tes lulus';
         }
 
         const rawOutput =
@@ -603,21 +651,43 @@ const steps = computed<AgentStep[]>(() => {
                 : null;
 
         let state: AgentStep['state'] = 'done';
-        if (toolErrorEv || providerFailedEv || failedTest) {
+        let friendlyNote: string | null = null;
+        const canRecover =
+            !isLatestTurn ||
+            isRunActive ||
+            ['review', 'verified', 'applied'].includes(current.status);
+
+        if (providerFailedEv) {
             state = 'error';
+            friendlyNote = 'Koneksi ke provider AI terputus pada langkah ini.';
+        } else if (toolErrorEv || failedTest) {
+            friendlyNote = humanizeToolIssue(
+                rawOutput ?? '',
+                meta.targetBadge,
+                failedTest,
+            );
+            if (canRecover) {
+                state = 'recovered';
+                if (!meta.metaText) {
+                    meta.metaText = 'penyesuaian otomatis';
+                }
+            } else {
+                state = 'error';
+            }
         } else if (!completedEv && isRunActive && isLatestTurn) {
             state = 'running_tool';
         }
 
         if (toolErrorEv && !replyEv && !startedEv && !requestedEv) {
-            meta.icon = 'fa-solid fa-triangle-exclamation';
-            meta.actionLabel = 'Format aksi model tidak valid';
+            meta.icon = 'fa-solid fa-rotate';
+            meta.actionLabel = 'Menyesuaikan format perintah agen';
         }
 
         return {
             turn,
             state,
             ...meta,
+            friendlyNote,
             deferredNote: deferredEv?.message ?? null,
             output: trimmedOutput,
             startedAtMs,
@@ -639,7 +709,8 @@ function isStepOpen(step: AgentStep): boolean {
 }
 
 function toggleStep(step: AgentStep) {
-    if (!step.command && !step.output && !step.subText) return;
+    if (!step.friendlyNote && !step.command && !step.output && !step.subText)
+        return;
     expandedSteps.value[step.turn] = !isStepOpen(step);
 }
 

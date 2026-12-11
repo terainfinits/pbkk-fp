@@ -40,9 +40,17 @@ class TerminalService
             'workspace_path' => $workspacePath,
         ];
 
+        $secret = config('services.terminal.secret');
+        if (!class_exists(JWT::class)) {
+            throw new RuntimeException('Paket JWT terminal belum terpasang. Jalankan composer install.');
+        }
+        if (!is_string($secret) || trim($secret) === '') {
+            throw new RuntimeException('Terminal gateway belum dikonfigurasi (TERMINAL_JWT_SECRET kosong).');
+        }
+
         $ticket = JWT::encode(
             $payload,
-            config('services.terminal.secret'),
+            $secret,
             'HS256'
         );
 
