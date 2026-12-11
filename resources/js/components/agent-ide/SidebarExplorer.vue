@@ -99,13 +99,23 @@ async function handleRename(path: string) {
 
 async function handleDelete(path: string, isDir: boolean) {
   const name = path.split('/').pop() || path;
-  const confirmed = confirm(
-    isDir ? `Hapus folder "${name}" dan isinya?` : `Hapus file "${name}"?`,
+  const deleteMessage = isDir
+    ? `Hapus folder "${name}" dan isinya?`
+    : `Hapus file "${name}"?`;
+  const hasUnsavedChanges = openTabs.some(
+    (tab) =>
+      (tab.path === path || (isDir && tab.path.startsWith(`${path}/`))) &&
+      tab.isDirty,
   );
+  const unsavedWarning = hasUnsavedChanges
+    ? '\n\nPerubahan yang belum disimpan pada tab file ini akan hilang.'
+    : '';
+  const confirmed = confirm(deleteMessage + unsavedWarning);
   if (!confirmed) return;
   try {
     const res = await api.deleteFile(path);
     if (res.success) {
+      state.closeDeletedTabs(path, isDir);
       state.pushToast('Dihapus');
       void loadTree();
       window.dispatchEvent(new Event('ide:git-refresh'));

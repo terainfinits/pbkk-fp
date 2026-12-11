@@ -118,6 +118,19 @@ export function useIdeState() {
   const isLinting = ref(false);
   const linterTools = ref<Record<string, LinterToolStatus>>({});
 
+  function closeDeletedTabs(path: string, isDirectory: boolean) {
+    const matchesDeletedPath = (tabPath: string) =>
+      tabPath === path || (isDirectory && tabPath.startsWith(`${path}/`));
+    const activeTabWasDeleted =
+      activeTabPath.value !== null && matchesDeletedPath(activeTabPath.value);
+
+    for (let index = openTabs.length - 1; index >= 0; index--) {
+      if (matchesDeletedPath(openTabs[index].path)) openTabs.splice(index, 1);
+    }
+
+    if (activeTabWasDeleted) activeTabPath.value = openTabs.at(-1)?.path ?? null;
+  }
+
   function setExplorerOpen(open: boolean) {
     isExplorerOpen.value = open;
     writeBoolStorage('ide.panel.explorer', open);
@@ -186,6 +199,7 @@ export function useIdeState() {
     setChatOpen,
     toggleChat,
     openSidebarTab,
+    closeDeletedTabs,
     pushToast,
   };
 }
