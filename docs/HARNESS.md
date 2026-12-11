@@ -30,6 +30,10 @@ Build image lokal dengan `docker build -t harness-php:local docker/harness`. Ima
 
 Untuk proyek Python, JavaScript, atau proyek tanpa `tests.php`, gunakan image lain dengan runtime, dependency, dan `ENTRYPOINT` yang menjalankan tes proyek tersebut. Harness memasang snapshot di `/source` sebagai read-only dan menyediakan `/tmp` yang dapat ditulis; entrypoint dapat menyalin `/source` ke `/tmp/project` sebelum menjalankan tes. Memakai `harness-php:local` untuk proyek tanpa `tests.php` akan menghasilkan `Could not open input file: tests.php`.
 
+## Preview proyek IDE
+
+PHP di halaman **Situs proyek** dijalankan di container `ide-preview-php:local`, terpisah dari proses Laravel. Image dibangun saat `composer setup`, atau secara manual dengan `docker build -t ide-preview-php:local docker/preview`. Preview berjalan tanpa jaringan, sebagai pengguna non-root, dengan workspace read-only, batas CPU/memori/proses, batas waktu 10 detik, dan keluaran maksimum 1 MiB. Jika Docker atau image belum tersedia, preview PHP menampilkan error dan tidak menjalankan file di proses aplikasi. Halaman preview HTML/PHP memakai CSP sandbox dengan origin browser terisolasi.
+
 Di repo Git sementara, buat dan commit dua file ini.
 
 **sum.php**

@@ -12,6 +12,9 @@ use Illuminate\Support\Facades\File;
  * base_path()) lives in one place instead of being repeated per-endpoint.
  */
 class FileExplorerService {
+    /** Sandbox active previews into an opaque browser origin and block app connections. */
+    public const PREVIEW_CSP = "sandbox allow-scripts; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'";
+
     /** Directories/files that are never shown or touched by the IDE. */
     private const IGNORED = [
         '.git', 'vendor', 'node_modules', '.gemini', 'storage/framework',

@@ -6,6 +6,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\AgentIde\FileExplorerService;
+use App\Services\AgentIde\ProjectPreviewRunner;
 use App\Services\AgentIde\Projects;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
@@ -20,6 +21,7 @@ class SiteController extends Controller
     public function __construct(
         private FileExplorerService $files,
         private Projects $projects,
+        private ProjectPreviewRunner $previewRunner,
     ) {}
 
     public function show(Request $request, string $project, string $path = '')
@@ -37,7 +39,7 @@ class SiteController extends Controller
         $ext = strtolower(pathinfo($fullPath, PATHINFO_EXTENSION));
 
         if ($ext === 'php') {
-            return $this->runPhpFile($fullPath);
+            return $this->runPhpFile($request, $fullPath);
         }
 
         $mime = $this->files->mimeType($ext);
@@ -46,6 +48,9 @@ class SiteController extends Controller
         return Response::file($fullPath, [
             'Content-Type' => $mime,
             'Cache-Control' => 'no-store, no-cache, must-revalidate',
+            'Content-Security-Policy' => FileExplorerService::PREVIEW_CSP,
+            'X-Content-Type-Options' => 'nosniff',
+            'Referrer-Policy' => 'no-referrer',
         ]);
     }
 
@@ -66,37 +71,32 @@ class SiteController extends Controller
         return $this->files->resolveExistingPath($path);
     }
 
-    /** Jalankan file PHP proyek dalam proses ini; error ditampilkan tanpa bocorkan stack trace. */
-    private function runPhpFile(string $fullPath): HttpResponse
+    /** Jalankan file PHP proyek di container; jangan pernah fallback ke proses Laravel. */
+    private function runPhpFile(Request $request, string $fullPath): HttpResponse
     {
-        ob_start();
-
-        try {
-            include $fullPath;
-        } catch (\Throwable $e) {
-            ob_end_clean();
-            report($e);
-
-            $message = htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8');
-            $class = htmlspecialchars(get_class($e), ENT_QUOTES, 'UTF-8');
+        $result = $this->previewRunner->runPhp($this->files->basePath(), $fullPath, $request);
+        if (!$result['ok']) {
+            $message = htmlspecialchars($result['error'] ?? 'PHP preview failed.', ENT_QUOTES, 'UTF-8');
 
             return Response::make(
-                '<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Galat</title></head>'
-                .'<body style="font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem;line-height:1.6">'
-                .'<h1>Galat saat menjalankan situs</h1>'
-                .'<p><code>'.$class.': '.$message.'</code></p>'
-                .'<p>Periksa kembali kode <code>index.php</code> proyeknya, lalu muat ulang halaman ini.</p>'
-                .'</body></html>',
-                500,
-                ['Content-Type' => 'text/html; charset=UTF-8'],
+                '<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Pratinjau gagal</title></head>'
+                .'<body><h1>Pratinjau PHP gagal</h1><p>'.$message.'</p></body></html>',
+                503,
+                $this->previewHeaders(),
             );
         }
 
-        $html = (string) ob_get_clean();
+        return Response::make((string) $result['output'], 200, $this->previewHeaders());
+    }
 
-        return Response::make($html, 200, [
+    private function previewHeaders(): array
+    {
+        return [
             'Content-Type' => 'text/html; charset=UTF-8',
             'Cache-Control' => 'no-store, no-cache, must-revalidate',
-        ]);
+            'Content-Security-Policy' => FileExplorerService::PREVIEW_CSP,
+            'X-Content-Type-Options' => 'nosniff',
+            'Referrer-Policy' => 'no-referrer',
+        ];
     }
 }

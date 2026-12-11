@@ -155,6 +155,9 @@ class FileController extends Controller
         return response()->file($fullPath, [
             'Content-Type' => $mime,
             'Cache-Control' => 'no-store, no-cache, must-revalidate',
+            'Content-Security-Policy' => FileExplorerService::PREVIEW_CSP,
+            'X-Content-Type-Options' => 'nosniff',
+            'Referrer-Policy' => 'no-referrer',
         ]);
     }
 }
