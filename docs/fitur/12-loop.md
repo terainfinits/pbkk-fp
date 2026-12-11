@@ -16,10 +16,11 @@ Aksi baca, edit, tes atau pertanyaan. Run menyimpan rencana, bukti, patch dan al
 2. AgentAction memvalidasi bentuk aksi.
 3. List, read dan search menyediakan konteks.
 4. Plan memuat file, langkah dan kriteria.
-5. Sebelum edit pertama worker mengambil baseline tes.
-6. Hasil aktual atau tool error masuk ke konteks berikutnya.
-7. Tiga aksi invalid berturut-turut menghentikan loop dengan invalid_actions.
-8. Ask menyimpan pertanyaan, sedangkan jawaban pengguna mengantrekan kelanjutan.
+5. Sebelum edit pertama worker mencoba baseline; kegagalan dicatat dan tidak menahan edit.
+6. Runner tanpa tes melaporkan status dilewati, bukan lulus atau gagal.
+7. Hasil aktual atau tool error masuk ke konteks berikutnya.
+8. Tiga aksi invalid berturut-turut menghentikan loop dengan invalid_actions.
+9. Ask menyimpan pertanyaan, sedangkan jawaban pengguna mengantrekan kelanjutan.
 
 ## Tanggung jawab setiap file
 

@@ -10,6 +10,8 @@ use Symfony\Component\Process\Process;
 
 class Tools
 {
+    private const TESTS_SKIPPED_MARKER = '__HARNESS_TESTS_SKIPPED__';
+
     public function __construct(private Repository $repo) {}
 
     public function files(string $dir): array
@@ -150,6 +152,7 @@ class Tools
         return implode("\n", $hits);
     }
 
+    /** @return array{0: int|null, 1: string} */
     public function test(string $dir, object $space, int $id, callable $check): array
     {
         // Image ENTRYPOINT defines the trusted project-specific test command.
@@ -176,6 +179,10 @@ class Tools
             if (in_array($process->getExitCode(), [125, 126, 127], true)) {
                 throw new RuntimeException('Periksa Docker, image lokal, dan entrypoint tes. '.substr($output, -2000));
             }
+            if ($process->getExitCode() === 78 && str_contains($output, self::TESTS_SKIPPED_MARKER)) {
+                return [null, 'Tes dilewati: image runner menyatakan tes tidak tersedia atau tidak dikonfigurasi.'];
+            }
+
             return [$process->getExitCode(), substr($output, -12000)];
         } finally {
             if ($process->isRunning()) {

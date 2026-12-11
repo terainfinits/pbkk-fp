@@ -83,7 +83,7 @@ type Run = {
     stop_reason: string | null;
     plan: Plan | null;
     evidence: { summary: string; evidence: string[] } | null;
-    checks: Record<string, { revision: string; exit_code: number }>;
+    checks: Record<string, { revision: string; exit_code: number | null; status?: 'passed' | 'failed' | 'skipped' }>;
     task: string;
     provider?: string;
     model?: string | null;
@@ -562,8 +562,12 @@ const steps = computed<AgentStep[]>(() => {
         const toolErrorEv = evs.find((e) => e.kind === 'tool_error');
         const traceResultEv = evs.find((e) => e.kind === 'trace_result');
         const testEvs = evs.filter((e) => e.kind === 'test');
+        const baselineTest = testEvs.some((e) => e.message.includes('baseline'));
         const failedTest = testEvs.some(
             (e) => e.exit_code !== null && e.exit_code !== 0,
+        );
+        const skippedTest = testEvs.some(
+            (e) => e.exit_code === null && e.message.includes('DILEWATI'),
         );
 
         const startedAtMs =
@@ -638,7 +642,13 @@ const steps = computed<AgentStep[]>(() => {
             !!deferredEv,
         );
         if (testEvs.length > 0 && !meta.metaText) {
-            meta.metaText = failedTest ? 'perlu perbaikan' : 'tes lulus';
+            meta.metaText = failedTest
+                ? baselineTest
+                    ? 'baseline gagal; edit boleh lanjut'
+                    : 'perlu perbaikan'
+                : skippedTest
+                  ? 'dilewati'
+                  : 'tes lulus';
         }
 
         const rawOutput =
@@ -661,11 +671,9 @@ const steps = computed<AgentStep[]>(() => {
             state = 'error';
             friendlyNote = 'Koneksi ke provider AI terputus pada langkah ini.';
         } else if (toolErrorEv || failedTest) {
-            friendlyNote = humanizeToolIssue(
-                rawOutput ?? '',
-                meta.targetBadge,
-                failedTest,
-            );
+            friendlyNote = baselineTest && failedTest
+                ? 'Tes baseline gagal. Ini hanya mencatat kondisi awal; lanjutkan edit karena kegagalan ini tidak dihitung sebagai kegagalan revisi.'
+                : humanizeToolIssue(rawOutput ?? '', meta.targetBadge, failedTest);
             if (canRecover) {
                 state = 'recovered';
                 if (!meta.metaText) {
@@ -674,6 +682,8 @@ const steps = computed<AgentStep[]>(() => {
             } else {
                 state = 'error';
             }
+        } else if (skippedTest) {
+            friendlyNote = 'Runner tidak menemukan tes yang dikonfigurasi. Tes dilewati dan hasil ini perlu ditinjau; tes tidak dianggap lulus.';
         } else if (!completedEv && isRunActive && isLatestTurn) {
             state = 'running_tool';
         }

@@ -7,7 +7,7 @@ const props = defineProps<{
         changes?: { path: string }[];
         plan: { goal: string; files: string[]; steps: string[]; criteria: { description: string; check: string }[] } | null;
         evidence: { summary: string; evidence: string[] } | null;
-        checks: Record<string, { revision: string; exit_code: number }>;
+        checks: Record<string, { revision: string; exit_code: number | null; status?: 'passed' | 'failed' | 'skipped' }>;
     };
 }>();
 
@@ -23,6 +23,8 @@ const fallbackSummary = computed(() => {
     }
     return null;
 });
+
+const needsReview = computed(() => props.run.status === 'review');
 </script>
 
 <template>
@@ -109,11 +111,12 @@ const fallbackSummary = computed(() => {
                 <!-- Ringkasan Penyelesaian Bahasa Indonesia yang Jelas untuk End User -->
                 <div
                     v-if="run.evidence?.summary || fallbackSummary"
-                    class="space-y-1 rounded-lg border border-emerald-500/25 bg-emerald-950/15 px-3 py-2.5 text-xs leading-relaxed text-slate-200"
+                    class="space-y-1 rounded-lg border px-3 py-2.5 text-xs leading-relaxed text-slate-200"
+                    :class="needsReview ? 'border-amber-500/30 bg-amber-950/15' : 'border-emerald-500/25 bg-emerald-950/15'"
                 >
-                    <div class="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
-                        <i class="fa-solid fa-circle-check text-[10px]"></i>
-                        <span>Ringkasan Hasil</span>
+                    <div class="flex items-center gap-1.5 text-[11px] font-semibold" :class="needsReview ? 'text-amber-300' : 'text-emerald-300'">
+                        <i :class="needsReview ? 'fa-solid fa-triangle-exclamation text-[10px]' : 'fa-solid fa-circle-check text-[10px]'"></i>
+                        <span>{{ needsReview ? 'Perlu Tinjauan' : 'Ringkasan Hasil' }}</span>
                     </div>
                     <p class="text-[11px] leading-relaxed text-slate-200">
                         {{ run.evidence?.summary || fallbackSummary }}
@@ -128,25 +131,27 @@ const fallbackSummary = computed(() => {
                         v-for="(check, name) in run.checks"
                         :key="name"
                         class="inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[10px]"
-                        :class="
-                            check.exit_code === 0
-                                ? 'border-emerald-500/30 bg-emerald-950/25 text-emerald-300'
-                                : 'border-amber-500/30 bg-amber-950/25 text-amber-300'
-                        "
+                        :class="check.status === 'passed' || (check.status == null && check.exit_code === 0)
+                            ? 'border-emerald-500/30 bg-emerald-950/25 text-emerald-300'
+                            : check.status === 'failed' || (check.status == null && check.exit_code !== null)
+                              ? 'border-rose-500/30 bg-rose-950/25 text-rose-300'
+                              : 'border-amber-500/30 bg-amber-950/25 text-amber-300'"
                     >
                         <i
-                            :class="
-                                check.exit_code === 0
-                                    ? 'fa-solid fa-check'
-                                    : 'fa-solid fa-xmark'
-                            "
+                            :class="check.status === 'passed' || (check.status == null && check.exit_code === 0)
+                                ? 'fa-solid fa-check'
+                                : check.status === 'failed' || (check.status == null && check.exit_code !== null)
+                                  ? 'fa-solid fa-xmark'
+                                  : 'fa-solid fa-minus'"
                         ></i>
                         <span
                             >{{ name }}:
                             {{
-                                check.exit_code === 0
-                                    ? 'Lulus'
-                                    : `Gagal (exit ${check.exit_code})`
+                                check.status === 'skipped' || check.exit_code === null
+                                    ? 'Dilewati'
+                                    : check.exit_code === 0
+                                      ? 'Lulus'
+                                      : `Gagal (exit ${check.exit_code})`
                             }}</span
                         >
                     </span>

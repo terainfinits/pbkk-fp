@@ -98,6 +98,7 @@ class RunCodingAgent implements ShouldQueue
             $system .= ' /no_think. Output raw JSON only. For patch use --- a/path, +++ b/path, numbered @@ -old,count +new,count @@ headers, and exact context lines prefixed by a space. After every tool, inspect its result. Respect the requested order of operations. Finish only when the task is complete.';
             $images = ['test' => $space->image] + json_decode($space->extra_checks ?? '[]', true);
             $system .= ' Inspect first, then submit {"tool":"plan","goal":"...","files":["..."],"steps":["..."],"criteria":[{"description":"...","check":"test"}]}. Check names: '.implode(', ', array_keys($images)).'. Use manual for criteria needing human inspection. Before planning ask a blocking question with {"tool":"ask","question":"..."}. After green tests finish with {"tool":"finish","summary":"what changed or why no change was needed","evidence":["one specific observation for each criterion in order"]}.';
+            $system .= ' If baseline tests fail, continue with the requested edit; baseline failures are informational and do not count as revision failures. If a runner reports tests skipped or unavailable, continue the edit and finish for review without claiming the tests passed.';
             $system .= ' Inspect and plan before modifying files. Run baseline tests before edits when requested. Read each existing file before editing it. Prefer {"tool":"edit","path":"relative","old":"unique exact substring","new":"replacement"} for existing files, and {"tool":"edit","path":"relative","old":"","new":"full file content"} to create a new file. In a patch, use /dev/null as the old path only for a file that does not exist. Edit one file per action.';
             $system .= ' Sertakan progress berupa satu kalimat singkat dalam bahasa Indonesia tentang tujuan aksi berikutnya, maksimum 160 karakter. Sebut file atau pemeriksaan terkait. Tulis plan (goal, steps, criteria), ask.question, serta finish (summary, evidence) dalam bahasa Indonesia yang jelas, natural, dan mudah dipahami pengguna akhir. Laporkan keberhasilan hanya setelah menerima hasil tool. Jangan sertakan penalaran internal, kredensial, atau isi file.';
             $messages = [['role' => 'system', 'content' => $system], ['role' => 'user', 'content' => $run->task]];
@@ -118,6 +119,9 @@ class RunCodingAgent implements ShouldQueue
             }
             $failedTests = 0;
             $testCode = null;
+            $testState = 'not_run';
+            $hasChanges = false;
+            $pendingEditAfterBaseline = false;
             $agent = app(SenopatiAgent::class);
             if (!empty($run->api_key_encrypted)) {
                 try {
@@ -145,7 +149,7 @@ class RunCodingAgent implements ShouldQueue
                     (!$plan ? 'Planning phase. Now return {"tool":"plan","goal":"...","files":["..."],"steps":["..."],"criteria":[{"description":"...","check":"'.($skipDocker ? 'manual' : 'test').'"}]} using the task details. You may read additional files first.' :
                     ($skipDocker
                         ? 'Coding phase (no Docker runner). Use edit to create or modify files (use old:"" for new files or full replacement), then immediately call finish with summary and one evidence string per criterion. Do NOT call test.'
-                        : 'Coding phase. Use edit for existing files, test to verify, finish with summary and one evidence string per criterion after tests pass.'));
+                        : 'Coding phase. Use edit for existing files, test to verify, then finish after tests pass. If tests are skipped or unavailable, continue the requested edit and finish for review without claiming tests passed.'));
                 $this->turn = $step + 1;
                 $this->activity = 'provider-'.bin2hex(random_bytes(6));
                 $request = [...$messages, ['role' => 'user', 'content' => $instruction]];
@@ -217,12 +221,25 @@ class RunCodingAgent implements ShouldQueue
                         if (count($a['evidence']) !== count($plan['criteria'])) {
                             throw new RuntimeException('Provide evidence for every criterion in order.');
                         }
-                        if ($testCode === 0 || $skipDocker) {
+                        if ($pendingEditAfterBaseline) {
+                            throw new RuntimeException('Baseline selesai; terapkan edit yang sudah diminta sebelum menyelesaikan run.');
+                        }
+                        if ($testCode === 0 && $testState === 'passed') {
                             $evidence = $a;
-                            $manual = $skipDocker || in_array('manual', array_column($plan['criteria'], 'check'), true);
+                            $manual = in_array('manual', array_column($plan['criteria'], 'check'), true);
                             $status = $manual ? 'review' : 'verified';
-                            $this->event('completed', $skipDocker ? 'Selesai (tinjauan manual, tanpa Docker)' : ($manual ? 'Menunggu pemeriksaan manual' : 'Verifikasi selesai'));
+                            $this->event('completed', $manual ? 'Menunggu pemeriksaan manual' : 'Verifikasi selesai');
                             $reason = $manual ? 'manual_check_required' : 'completed';
+                            break;
+                        }
+                        if (in_array($testState, ['skipped', 'baseline_passed', 'baseline_failed', 'baseline_skipped'], true)
+                            || $skipDocker) {
+                            $evidence = $a;
+                            $status = 'review';
+                            $reason = in_array('manual', array_column($plan['criteria'], 'check'), true)
+                                ? 'manual_check_required'
+                                : 'tests_skipped';
+                            $this->event('completed', 'Selesai untuk tinjauan; tes tidak tersedia atau belum dijalankan pada revisi ini');
                             break;
                         }
                         $tool = 'test';
@@ -231,10 +248,11 @@ class RunCodingAgent implements ShouldQueue
                     // Capture baseline results before the first edit, even if the model skips the requested test.
                     if (in_array($tool, ['patch', 'edit'], true) && !$baselineCaptured) {
                         $tool = 'test';
+                        $pendingEditAfterBaseline = true;
                         $this->event('deferred', "Edit $path ditunda untuk tes awal");
                         $baselineDeferredEdit = true;
                     }
-                    $this->event('started', $tool === 'test' && !$baselineCaptured ? 'Menjalankan tes awal di Docker' :
+                    $this->event('started', $tool === 'test' && !$hasChanges ? 'Menjalankan tes baseline di Docker' :
                         ($tool === 'test' ? 'Menjalankan tes revisi di Docker' : $label));
                     $result = match ($tool) {
                         'list' => implode("\n", $tools->files($dir)),
@@ -250,16 +268,21 @@ class RunCodingAgent implements ShouldQueue
                         $inspected = true;
                     }
                     if (in_array($tool, ['patch', 'edit'], true)) {
+                        $pendingEditAfterBaseline = false;
                         $livePatch = $repo->patch($dir);
                         $revision = hash('sha256', $livePatch);
+                        $hasChanges = $livePatch !== '';
                         $liveChanges = json_encode($repo->changes($dir), JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
                         $this->row()->update(['revision' => $revision, 'checks' => null, 'patch' => $livePatch, 'changes' => $liveChanges]);
                         $testCode = null;
+                        $testState = 'not_run';
                         $result = 'Patch applied to worktree.';
                     }
                     if ($tool === 'test') {
                         if ($skipDocker) {
                             $result = 'Docker runner tidak tersedia (mode tanpa Docker). Lanjutkan perubahan atau panggil finish untuk tinjauan manual.';
+                            $testCode = null;
+                            $testState = 'skipped';
                             $this->event('completed', 'Pengujian Docker dilewati (mode tanpa Docker)');
                             $invalid = 0;
                             $this->trace('trace_result', $result);
@@ -268,37 +291,51 @@ class RunCodingAgent implements ShouldQueue
                             continue;
                         }
                         $this->row()->update(['phase' => 'testing']);
+                        $baselineCheck = !$hasChanges;
                         $snapshot = $dir.'-snapshot';
                         File::ensureDirectoryExists($snapshot);
                         try {
                             $repo->git($dir, ['checkout-index', '--all', '--prefix='.str_replace('\\', '/', $snapshot).'/']);
                             $checks = [];
-                            $testCode = 0;
+                            $revisionCode = 0;
+                            $revisionSkipped = false;
                             $result = '';
                             foreach ($images as $name => $image) {
                                 $check();
                                 $runner = clone $space;
                                 $runner->image = $image;
                                 [$code, $output] = $tools->test($snapshot, $runner, $run->id, $check);
-                                $checks[$name] = ['revision' => $revision, 'exit_code' => $code];
-                                $this->event('test', "$name · revisi $revision: $output", $code);
-                                $result .= "$name exit_code=$code\n".substr($output, -4000)."\n";
-                                if ($code !== 0) {
-                                    $testCode = $code;
+                                $checkStatus = $code === null ? 'skipped' : ($code === 0 ? 'passed' : 'failed');
+                                $checks[$name] = ['revision' => $revision, 'exit_code' => $code, 'status' => $checkStatus];
+                                $kind = $baselineCheck ? 'baseline' : 'revisi';
+                                $label = $code === null ? 'DILEWATI' : "exit_code=$code";
+                                $this->event('test', "$name · $kind $revision · $label: $output", $code);
+                                $result .= "$name ".($code === null ? 'status=skipped' : "exit_code=$code")."\n".substr($output, -4000)."\n";
+                                if ($code === null) {
+                                    $revisionSkipped = true;
+                                } elseif ($code !== 0) {
+                                    $revisionCode = $code;
                                 }
                             }
-                            $this->row()->update(['revision' => $revision, 'checks' => json_encode($checks), 'phase' => 'coding']);
+                            if ($baselineCheck) {
+                                $testState = $revisionSkipped ? 'baseline_skipped' : ($revisionCode !== 0 ? 'baseline_failed' : 'baseline_passed');
+                                $testCode = null;
+                                $baselineCaptured = true;
+                                $result = "Hasil baseline bersifat informatif dan tidak menghalangi edit atau dihitung sebagai kegagalan revisi.\n".$result;
+                            } else {
+                                $testCode = $revisionCode !== 0 ? $revisionCode : ($revisionSkipped ? null : 0);
+                                $testState = $testCode === null ? 'skipped' : ($testCode === 0 ? 'passed' : 'failed');
+                                $this->row()->update(['revision' => $revision, 'checks' => json_encode($checks), 'phase' => 'coding']);
+                            }
                         } finally {
                             File::deleteDirectory($snapshot);
                         }
                         $check();
-                        $baselineCaptured = true;
                         $result = "exit_code=$testCode\n".$result;
                         if ($baselineDeferredEdit) {
-                            $result = "Baseline checked. The requested edit was deferred; submit it again.\n".$result;
-
+                            $result = "Baseline selesai. Lanjutkan edit yang tadi ditunda; hasil baseline tidak memblokir perubahan.\n".$result;
                         }
-                        if ($testCode !== 0 && ++$failedTests >= 3) {
+                        if (!$baselineCheck && $testCode !== null && $testCode !== 0 && ++$failedTests >= 3) {
                             $reason = 'test_failures';
                             break;
                         }
@@ -306,7 +343,14 @@ class RunCodingAgent implements ShouldQueue
                     $completed = match ($tool) {
                         'edit' => "$path berhasil diubah", 'patch' => 'Patch berhasil diterapkan',
                         'read' => "$path selesai dibaca", 'plan' => 'Rencana diterima',
-                        'test' => $testCode === 0 ? 'Tes lulus' : 'Tes gagal',
+                        'test' => match ($testState) {
+                            'baseline_passed' => 'Tes awal lulus',
+                            'baseline_failed' => 'Tes awal gagal; edit tetap dapat dilanjutkan',
+                            'baseline_skipped', 'skipped' => 'Tes dilewati',
+                            'passed' => 'Tes revisi lulus',
+                            'failed' => 'Tes revisi gagal',
+                            default => 'Tes belum dijalankan',
+                        },
                         default => "$label selesai",
                     };
                     $this->event('completed', $completed);
@@ -333,7 +377,13 @@ class RunCodingAgent implements ShouldQueue
             // An answer may immediately dispatch another worker for the same run.
             $repo->discard($space, $this->runId);
             $discarded = true;
-            $this->event('result', match ($testCode) { 0 => 'Tes lulus.', null => 'Perubahan terakhir belum diuji.', default => 'Tes gagal.' }, $testCode);
+            $this->event('result', match (true) {
+                $testCode === 0 && $testState === 'passed' => 'Tes revisi lulus.',
+                in_array($testState, ['skipped', 'baseline_skipped'], true) => 'Tes dilewati; perubahan belum dinyatakan lulus.',
+                $testState === 'baseline_failed' => 'Tes baseline gagal; hasil ini tidak dihitung sebagai kegagalan revisi.',
+                $testCode !== null => 'Tes revisi gagal.',
+                default => 'Perubahan terakhir belum diuji.',
+            }, $testCode);
             $changesJson = json_encode($changes, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
             $result = ['status' => $status, 'patch' => $patch,
                 'phase' => $status === 'awaiting_input' ? 'planning' : 'review', 'revision' => $revision,

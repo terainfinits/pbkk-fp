@@ -12,20 +12,23 @@ Exit code dan output per check, status verified atau review, diff, lalu applied,
 
 ## Alur kerja
 
-1. Worker mengekspor index Git dan menjalankan entrypoint image terhadap salinan itu.
+1. Worker mengekspor index Git dan menjalankan entrypoint image workspace terhadap salinan itu.
 2. Runner membatasi jaringan, resource dan hak container.
-3. Image PHP contoh memanggil tests.php.
-4. Perubahan baru membatalkan bukti tes sebelumnya.
-5. Finish memerlukan bukti untuk kriteria, tes hijau dan review manusia jika ada kriteria manual.
-6. Apply memeriksa revisi patch dan baseline.
-7. Konflik satu file menghentikan Apply folder sebelum penulisan.
+3. Image bawaan mengenali tes PHP/Python umum; image khusus workspace dapat menentukan runtime dan perintah tes sendiri.
+4. Runner tanpa tes melaporkan status dilewati, bukan lulus atau gagal.
+5. Kegagalan baseline dicatat dan tidak menghentikan edit atau dihitung sebagai kegagalan revisi.
+6. Perubahan baru membatalkan bukti tes sebelumnya.
+7. Finish memerlukan bukti untuk kriteria dan tes hijau; tes dilewati berakhir untuk tinjauan.
+8. Apply memeriksa revisi patch dan baseline.
+9. Konflik satu file menghentikan Apply folder sebelum penulisan.
 
 ## Tanggung jawab setiap file
 
 | File | Peran dalam fitur |
 |---|---|
 | [app/Services/Harness/Tools.php](../../app/Services/Harness/Tools.php) | Eksekusi tes di Docker dan pengambilan stdout/stderr. |
-| [docker/harness/Dockerfile](../../docker/harness/Dockerfile) | Definisi image untuk tests.php. |
+| [docker/harness/Dockerfile](../../docker/harness/Dockerfile) | Image PHP/Python bawaan untuk tes workspace. |
+| [docker/harness/run-tests.sh](../../docker/harness/run-tests.sh) | Deteksi tes dan status dilewati. |
 | [app/Jobs/RunCodingAgent.php](../../app/Jobs/RunCodingAgent.php) | Mengikat check dengan revisi dan memproses finish. |
 | [app/Http/Controllers/HarnessController.php](../../app/Http/Controllers/HarnessController.php) | Keputusan apply dan reject. |
 | [app/Services/Harness/Repository.php](../../app/Services/Harness/Repository.php) | Patch Git dan pemeriksaan repo. |

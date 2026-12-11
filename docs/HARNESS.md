@@ -18,7 +18,7 @@ Untuk server bersama atur `HARNESS_WORKER_MODE=managed` dan jalankan `php artisa
 
 ## Verifikasi tugas
 
-Worker memulai fase planning dengan membaca repository. Rencana memuat tujuan, file, langkah, dan kriteria penerimaan. Jika agent meminta klarifikasi sebelum coding, jawab di panel untuk melanjutkan dari commit awal. Sebelum edit pertama, worker mengambil hasil tes baseline. Setiap patch menghapus hasil verifikasi dari revisi sebelumnya.
+Worker memulai fase planning dengan membaca repository. Rencana memuat tujuan, file, langkah, dan kriteria penerimaan. Jika agent meminta klarifikasi sebelum coding, jawab di panel untuk melanjutkan dari commit awal. Sebelum edit pertama, worker mencoba tes baseline. Kegagalan baseline dicatat sebagai kondisi awal dan tidak menahan edit atau menambah hitungan kegagalan revisi. Setiap patch menghapus hasil verifikasi dari revisi sebelumnya.
 
 Image utama menjalankan pemeriksaan bernama `test`. Untuk pemeriksaan tambahan, daftarkan workspace dengan opsi berulang seperti `--check=lint=php-lint:local --check=build=frontend-build:local`. Setiap image menjalankan entrypoint sendiri terhadap snapshot yang sama. Semua image harus tersedia lokal.
 
@@ -26,9 +26,11 @@ Panel menampilkan bukti per kriteria dan hasil pemeriksaan per revisi. Apply mem
 
 ## Demo dua file
 
-Build image lokal dengan `docker build -t harness-php:local docker/harness`. Image contoh sudah memiliki PHP dan menjalankan `php tests.php` dari salinan snapshot di /tmp. Proyek dengan PHPUnit/Pest perlu image sendiri yang menyertakan dependency terkunci dan entrypoint tes. Runner memakai image lokal dengan jaringan dinonaktifkan.
+Build image lokal dengan `docker build -t harness-php:local docker/harness`. Image bawaan mengenali `tests.php`, `tests.py`, dan berkas Python `test_*.py` atau `*_test.py` (dijalankan dengan pytest). Snapshot disalin ke `/tmp/project`; runner memakai image lokal dengan jaringan dinonaktifkan.
 
-Untuk proyek Python, JavaScript, atau proyek tanpa `tests.php`, gunakan image lain dengan runtime, dependency, dan `ENTRYPOINT` yang menjalankan tes proyek tersebut. Harness memasang snapshot di `/source` sebagai read-only dan menyediakan `/tmp` yang dapat ditulis; entrypoint dapat menyalin `/source` ke `/tmp/project` sebelum menjalankan tes. Memakai `harness-php:local` untuk proyek tanpa `tests.php` akan menghasilkan `Could not open input file: tests.php`.
+Jika image tidak menemukan perintah tes yang didukung, image mengirim status khusus `__HARNESS_TESTS_SKIPPED__` dengan exit code 78. Harness menampilkan **Dilewati**; tes tidak dilaporkan lulus dan hasil run perlu ditinjau. Kegagalan tes baseline tetap dicatat, tetapi agen boleh langsung membuat edit dan hasil itu tidak menambah hitungan kegagalan tes revisi.
+
+Image runner utama dipilih per workspace saat didaftarkan dengan `harness:register`; pemeriksaan tambahan juga memakai image masing-masing. Untuk PHPUnit/Pest, Python dengan dependency khusus, JavaScript, atau perintah khusus, buat image yang menyertakan runtime/dependency dan `ENTRYPOINT` tesnya. Image khusus tanpa tes harus mencetak `__HARNESS_TESTS_SKIPPED__` dan keluar dengan kode 78. Snapshot dipasang di `/source` sebagai read-only; `/tmp` dapat ditulis.
 
 ## Preview proyek IDE
 
