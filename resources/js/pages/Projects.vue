@@ -22,10 +22,22 @@ const props = defineProps<{ projects: Project[] }>();
 const mine = computed(() => props.projects.filter((p) => p.role === 'owner'));
 const shared = computed(() => props.projects.filter((p) => p.role === 'member'));
 
-const csrfToken =
-    typeof document !== 'undefined'
-        ? (document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? '')
-        : '';
+function csrfToken(): string {
+    if (typeof document === 'undefined') return '';
+
+    const cookie = document.cookie
+        .split('; ')
+        .find((entry) => entry.startsWith('XSRF-TOKEN='))
+        ?.slice('XSRF-TOKEN='.length);
+
+    if (!cookie) return '';
+
+    try {
+        return decodeURIComponent(cookie);
+    } catch {
+        return cookie;
+    }
+}
 
 async function api<T = any>(
     url: string,
@@ -35,7 +47,7 @@ async function api<T = any>(
     const res = await fetch(url, {
         method,
         headers: {
-            'X-CSRF-TOKEN': csrfToken,
+            'X-XSRF-TOKEN': csrfToken(),
             Accept: 'application/json',
             ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
@@ -396,7 +408,7 @@ const siteUrl = (p: Project) => `/site/${encodeURIComponent(p.id)}/`;
         <!-- Ubah nama -->
         <dialog
             :open="!!renameTarget"
-            class="z-50 rounded-xl bg-slate-800 p-5 text-white shadow-2xl"
+            class="fixed inset-0 m-auto h-fit w-fit z-50 rounded-xl bg-slate-800 p-5 text-white shadow-2xl"
             aria-label="Ubah nama proyek"
         >
             <h3 class="text-sm font-bold">Ubah nama proyek</h3>
@@ -435,7 +447,7 @@ const siteUrl = (p: Project) => `/site/${encodeURIComponent(p.id)}/`;
         <!-- Bagikan -->
         <dialog
             :open="!!shareTarget"
-            class="z-50 rounded-xl bg-slate-800 p-5 text-white shadow-2xl"
+            class="fixed inset-0 m-auto h-fit w-fit z-50 rounded-xl bg-slate-800 p-5 text-white shadow-2xl"
             aria-label="Bagikan proyek"
         >
             <h3 class="text-sm font-bold">Bagikan proyek</h3>
@@ -509,7 +521,7 @@ const siteUrl = (p: Project) => `/site/${encodeURIComponent(p.id)}/`;
         <!-- Hapus -->
         <dialog
             :open="!!deleteTarget"
-            class="z-50 rounded-xl bg-slate-800 p-5 text-white shadow-2xl"
+            class="fixed inset-0 m-auto h-fit w-fit z-50 rounded-xl bg-slate-800 p-5 text-white shadow-2xl"
             aria-label="Hapus proyek"
         >
             <h3 class="text-sm font-bold">Hapus proyek?</h3>
