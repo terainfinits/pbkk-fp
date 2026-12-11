@@ -1,10 +1,12 @@
 # PBKK-FP
 
-Untuk mendaftarkan repo lokal, menjalankan worker, dan mencoba alur tugas hingga review patch, lihat [panduan coding harness](docs/HARNESS.md).
+Ruang kerja pemrograman di browser berbasis Laravel, Vue, dan Inertia: kelola proyek, edit kode, jalankan Coding Agent, tinjau perubahan, dan bandingkan jawaban beberapa model.
+
+Untuk mendaftarkan repo lokal, menjalankan worker, dan mencoba alur tugas hingga review patch, lihat [panduan coding harness](docs/HARNESS.md). Pemetaan fitur ke file ada di [peta fitur](PETA_FITUR.md).
 
 ## Quick Start setelah Clone (GitHub)
 
-Prasyarat: **PHP 8.3+**, **Composer**, **Node.js 20+**, dan **Git** (pastikan `git` ada di `PATH`).
+Prasyarat: **PHP 8.4.1+**, **Composer**, **Node.js 20.19+ atau 22.18+**, dan **Git** (pastikan `git` ada di `PATH`).
 
 ```sh
 cp .env.example .env
@@ -36,6 +38,19 @@ Di `/ide`, tombol **Bandingkan** di header panel chat membuka mode untuk mengiri
 - Tandai jawaban terbaik menurutmu dengan **Pilih terbaik**. Tab **Statistik** menunjukkan rata-rata skor per model dan seberapa sering penilai AI setuju dengan pilihanmu. Tab **Riwayat** membuka perbandingan sebelumnya.
 - Jalankan dev server dengan `PHP_CLI_SERVER_WORKERS=4` (sudah ada di `.env.example`, hapus tanda `#`) agar permintaan ke tiap model berjalan paralel.
 
+### Terminal Interaktif
+ 
+Terminal berjalan di container Docker lewat `terminal-gateway` (WebSocket, port 8081).
+ 
+1. Pasang dependency gateway dan build image sandbox:
+   ```sh
+   npm --prefix terminal-gateway install
+   composer docker:build
+   ```
+2. Salin `terminal-gateway/.env.example` ke `terminal-gateway/.env`.
+3. Samakan `JWT_SECRET` (gateway) dengan `TERMINAL_JWT_SECRET` (`.env` Laravel), minimal 32 karakter.
+4. Jalankan `composer run dev`, atau hanya gateway dengan `composer start`.
+
 ## Secure LLM Chat API Hub
 
 API khusus tugas menggunakan Sanctum Bearer token, FormRequest, API Resource,
@@ -43,7 +58,8 @@ dan tabel `ai_chat_logs`. Antarmuka IDE lama tetap memakai rute web tersendiri.
 
 ### Instalasi backend
 
-Membutuhkan PHP 8.3+ dan Composer. Setelah checkout perubahan ini, jalankan:
+Membutuhkan PHP 8.4.1+ dan Composer. Sanctum sudah tercatat di `composer.lock`,
+sehingga cukup jalankan:
 
 ```sh
 composer update laravel/sanctum --with-dependencies
@@ -168,6 +184,9 @@ composer install
 npm install
 ```
 ```
+npm --prefix terminal-gateway install
+```
+```
 cp .env.example .env
 ```
 ```
@@ -179,6 +198,8 @@ php artisan migrate
 ```
 composer run dev
 ```
+ 
+`composer run dev` menjalankan server Laravel, queue, Vite, dan terminal gateway sekaligus. Alternatif satu langkah untuk pemasangan awal (butuh Docker menyala): `composer setup`.
 
 ## Docker Setup on Windows
 
@@ -204,12 +225,15 @@ Mencari chat session lampau berdasarkan kata kunci tertentu
 <img width="1357" height="618" alt="image" src="https://github.com/user-attachments/assets/f68704c8-555d-4561-9a5d-af9a980a98c4" />
 
 ## Routes list
-- `/` home page <br>
-- `/agent/{tema?}` agent page <br>
-- `/mahasiswa/{nrp 10 digit}` student profile page <br>
-- `/hitung-ipk/{ip1?}/{ip2?}` ipk calculator <br>
-- `/dashboard/mahasiswa/{nrp 10 digit}` student profile page but using dashboard prefix <br>
-- `/dashboard/` home page but using dashboard prefix <br>
+- `/` redirect ke `/projects` (sudah login) atau `/login` <br>
+- `/login`, `/register` autentikasi <br>
+- `/projects` daftar dan kelola proyek <br>
+- `/ide` halaman IDE <br>
+- `/site/{id}/` situs proyek (khusus owner/member) <br>
+- `POST /api/chat-ai` Chat API bertoken <br>
+- `/up` health check <br>
+
+> Situs proyek menjalankan `index.php` di dalam proses Laravel (tanpa sandbox). Berikan akses aplikasi hanya kepada pengguna tepercaya.
 
 version pre-release
 - `v0.0.0` base project Agung pbkk-tugas-2 
