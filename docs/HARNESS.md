@@ -34,7 +34,7 @@ Image runner utama dipilih per workspace saat didaftarkan dengan `harness:regist
 
 ## Preview proyek IDE
 
-PHP di halaman **Situs proyek** dijalankan di container `ide-preview-php:local`, terpisah dari proses Laravel. Image dibangun saat `composer setup`, atau secara manual dengan `docker build -t ide-preview-php:local docker/preview`. Preview berjalan tanpa jaringan, sebagai pengguna non-root, dengan workspace read-only, batas CPU/memori/proses, batas waktu 10 detik, dan keluaran maksimum 1 MiB. Jika Docker atau image belum tersedia, preview PHP menampilkan error dan tidak menjalankan file di proses aplikasi. Halaman preview HTML/PHP memakai CSP sandbox dengan origin browser terisolasi.
+PHP di halaman **Situs proyek** dijalankan di container `ide-preview-php:local`, terpisah dari proses Laravel. Image dibangun saat `composer setup`, atau secara manual dengan `docker build -t ide-preview-php:local docker/preview`. Preview berjalan tanpa jaringan, sebagai pengguna non-root, dengan batas CPU/memori/proses, batas waktu 10 detik, dan keluaran maksimum 1 MiB. Workspace dipasang read-write agar halaman proyek dapat memproses form; kode preview dapat mengubah berkas yang bisa ditulis oleh pengguna container. Jika Docker atau image belum tersedia, preview PHP menampilkan error dan tidak menjalankan file di proses aplikasi. Respons preview memakai CSP sandbox dan disajikan melalui origin aplikasi.
 
 Di repo Git sementara, buat dan commit dua file ini.
 

@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\File;
  */
 class FileExplorerService
 {
-    /** Sandbox active previews into an opaque browser origin and block app connections. */
+    /** Apply CSP sandbox restrictions to active project previews. */
     public const PREVIEW_CSP = "sandbox allow-scripts allow-same-origin allow-forms; connect-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'";
 
     /** Directories/files that are never shown or touched by the IDE. */

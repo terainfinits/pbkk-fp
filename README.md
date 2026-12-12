@@ -233,7 +233,7 @@ Mencari chat session lampau berdasarkan kata kunci tertentu
 - `POST /api/chat-ai` Chat API bertoken <br>
 - `/up` health check <br>
 
-> Situs proyek menjalankan `index.php` di dalam proses Laravel (tanpa sandbox). Berikan akses aplikasi hanya kepada pengguna tepercaya.
+> Situs proyek menjalankan PHP di container Docker `ide-preview-php:local`, terpisah dari proses Laravel. Container tidak memiliki akses jaringan dan dibatasi CPU, memori, proses, waktu, serta ukuran output. Workspace dipasang read-write agar halaman proyek dapat memproses form, sehingga kode preview dapat mengubah berkas yang bisa ditulis container. Lihat [panduan Harness](docs/HARNESS.md) untuk setup dan detailnya.
 
 version pre-release
 - `v0.0.0` base project Agung pbkk-tugas-2 
