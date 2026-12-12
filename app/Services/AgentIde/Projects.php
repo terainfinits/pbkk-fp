@@ -263,16 +263,35 @@ PHP;
         return response()->json(['success' => true, 'name' => $name]);
     }
 
-    /** Hapus proyek: baris database (cascade anggota) + folder bila berada di project-workspaces/. */
+    /** Hapus proyek beserta riwayat Harness dan folder proyek yang dikelola aplikasi. */
     public function delete()
     {
-        $space = $this->ownedWorkspace(request()->route('workspace'));
-        if (DB::table('agent_runs')->where('workspace_id', $space->id)->whereIn('status', ['queued', 'running'])->exists()) {
-            abort(409, 'Tugas masih berjalan. Batalkan tugasnya terlebih dahulu.');
-        }
+        $this->ownedWorkspace(request()->route('workspace'));
 
-        $path = realpath($space->path);
-        DB::table('workspaces')->where('id', $space->id)->delete();
+        [$space, $path, $runIds] = DB::transaction(function () {
+            $space = DB::table('workspaces')->where('id', request()->route('workspace'))->lockForUpdate()->first();
+            abort_unless($space, 404);
+            abort_unless($space->user_id === request()->user()->id, 403);
+
+            $runs = DB::table('agent_runs')->where('workspace_id', $space->id)->lockForUpdate()->get(['id', 'status']);
+            $activeRun = $runs->first(fn ($run) => in_array($run->status, ['queued', 'running', 'cancelling', 'deciding'], true));
+            abort_if($activeRun, 409, 'Tugas masih berjalan. Batalkan tugasnya terlebih dahulu.');
+
+            $runIds = $runs->pluck('id')->all();
+            if ($runIds !== []) {
+                DB::table('run_events')->whereIn('agent_run_id', $runIds)->delete();
+                DB::table('agent_runs')->whereIn('id', $runIds)->delete();
+            }
+
+            DB::table('workspaces')->where('id', $space->id)->delete();
+
+            return [$space, realpath($space->path), $runIds];
+        });
+
+        foreach ($runIds as $runId) {
+            rescue(fn () => File::deleteDirectory(storage_path('app/private/harness-transcripts/'.$runId)));
+            rescue(fn () => $this->repo->discard($space, (int) $runId));
+        }
 
         // Hanya hapus folder yang memang berada di bawah project-workspaces/
         // (mis. folder yang didaftarkan lewat harness:register tidak disentuh).
