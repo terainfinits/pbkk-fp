@@ -1,4 +1,5 @@
 <?php
+
 // Fitur: Situs proyek
 // connect with ../Services/AgentIde/Projects.php, ../Services/AgentIde/FileExplorerService.php
 // connect with ../../routes/web.php, ../../resources/js/pages/Projects.vue, ../../resources/js/components/agent-ide/HeaderNav.vue
@@ -13,8 +14,8 @@ use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Facades\Response;
 
 /**
- * Menyajikan proyek sebagai situs: /site/{id}/ menjalankan index.php proyek
- * dan menyajikan file statisnya, agar situs bisa dikembangkan di dalam aplikasi.
+- Menyajikan proyek sebagai situs: /site/{id}/ menjalankan index.php proyek
+- dan menyajikan file statisnya, agar situs bisa dikembangkan di dalam aplikasi.
  */
 class SiteController extends Controller
 {
@@ -80,19 +81,41 @@ class SiteController extends Controller
 
             return Response::make(
                 '<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Pratinjau gagal</title></head>'
-                .'<body><h1>Pratinjau PHP gagal</h1><p>'.$message.'</p></body></html>',
+                . '<body><h1>Pratinjau PHP gagal</h1><p>' . $message . '</p></body></html>',
                 503,
                 $this->previewHeaders(),
             );
         }
 
-        return Response::make((string) $result['output'], 200, $this->previewHeaders());
+        $output = (string) ($result['output'] ?? '');
+        $status = (int) ($result['status'] ?? 200);
+        $contentType = $this->resolveOutputContentType($output, (string) ($result['content_type'] ?? ''));
+
+        return Response::make($output, $status, $this->previewHeaders($contentType));
     }
 
-    private function previewHeaders(): array
+    /** Tentukan Content-Type berdasarkan header PHP atau auto-deteksi JSON. */
+    private function resolveOutputContentType(string $output, string $declaredContentType): string
+    {
+        if ($declaredContentType !== '') {
+            return $declaredContentType;
+        }
+
+        $trimmed = ltrim($output);
+        if ($trimmed !== '' && ($trimmed[0] === '{' || $trimmed[0] === '[')) {
+            json_decode($trimmed);
+            if (json_last_error() === JSON_ERROR_NONE) {
+                return 'application/json; charset=UTF-8';
+            }
+        }
+
+        return 'text/html; charset=UTF-8';
+    }
+
+    private function previewHeaders(string $contentType = 'text/html; charset=UTF-8'): array
     {
         return [
-            'Content-Type' => 'text/html; charset=UTF-8',
+            'Content-Type' => $contentType,
             'Cache-Control' => 'no-store, no-cache, must-revalidate',
             'Content-Security-Policy' => FileExplorerService::PREVIEW_CSP,
             'X-Content-Type-Options' => 'nosniff',

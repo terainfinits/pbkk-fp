@@ -1,4 +1,5 @@
 <?php
+
 // Fitur: Halaman IDE dan navigasi
 // connect with ../app/Http/Controllers/AgentIdeController.php, ../app/Http/Controllers/Api/AgentIde/ChatController.php, ../app/Http/Controllers/Api/AgentIde/ChatSessionController.php
 // connect with ../app/Http/Controllers/Api/AgentIde/FileController.php, ../app/Http/Controllers/Api/AgentIde/KernelController.php, ../app/Http/Controllers/Api/AgentIde/TerminalController.php
@@ -47,7 +48,8 @@ Route::middleware('auth')->group(function () {
 
     // Fitur: Situs proyek
     // connect with ../app/Http/Controllers/SiteController.php, ../app/Services/AgentIde/Projects.php
-    Route::get('/site/{project}/{path?}', [SiteController::class, 'show'])
+    // // Ganti Route::get menjadi Route::match(['get', 'post'])
+    Route::any('/site/{project}/{path?}', [SiteController::class, 'show'])
         ->where('project', '^[0-9]+$')
         ->where('path', '.*')
         ->name('site.show');
@@ -113,6 +115,6 @@ Route::middleware('auth')->group(function () {
     });
 });
 
-require __DIR__.'/harness.php';
+require __DIR__ . '/harness.php';
 
 Route::fallback(fn() => response()->view('errors.404', [], 404));

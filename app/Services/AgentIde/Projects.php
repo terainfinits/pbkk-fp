@@ -1,4 +1,5 @@
 <?php
+
 // Fitur: Manajemen proyek
 // connect with ../../Http/Controllers/AgentIdeController.php, ../../Http/Controllers/AuthController.php
 // connect with ../../database/migrations/2026_12_08_000000_create_project_members_table.php, ../../database/migrations/2026_11_14_000000_create_harness_tables.php
@@ -32,7 +33,9 @@ class Projects
     public function current(): ?object
     {
         $id = request()->query('project', 'ide');
-        if ($id === 'ide') return null;
+        if ($id === 'ide') {
+            return null;
+        }
         abort_unless(is_string($id) && ctype_digit($id), 404);
         $space = $this->accessibleWorkspace($id);
         abort_unless($space, 404);
@@ -48,8 +51,10 @@ class Projects
             ->where('workspaces.id', $id)
             ->where(function ($q) use ($uid) {
                 $q->where('workspaces.user_id', $uid)
-                    ->orWhereIn('workspaces.id',
-                        DB::table('project_members')->where('user_id', $uid)->select('workspace_id'));
+                    ->orWhereIn(
+                        'workspaces.id',
+                        DB::table('project_members')->where('user_id', $uid)->select('workspace_id')
+                    );
             })
             ->first();
     }
@@ -66,9 +71,13 @@ class Projects
 
     public function reason(string $path, ?string $image): ?string
     {
-        if (!is_dir($path)) return 'Folder belum tersedia.';
+        if (!is_dir($path)) {
+            return 'Folder belum tersedia.';
+        }
         if (\App\Services\Harness\FolderWorkspace::matches($path)) {
-            if (!is_readable($path) || !is_writable($path)) return 'Folder IDE tidak dapat dibaca atau ditulis.';
+            if (!is_readable($path) || !is_writable($path)) {
+                return 'Folder IDE tidak dapat dibaca atau ditulis.';
+            }
             try {
                 $this->repo->git($path, ['--version']);
             } catch (\RuntimeException $e) {
@@ -81,11 +90,16 @@ class Projects
             if (config('services.ide_runner_optional')) {
                 return null;
             }
-            if (!$image) return 'Runner belum dikonfigurasi. Isi IDE_RUNNER_IMAGE dengan image tes proyek.';
+            if (!$image) {
+                return 'Runner belum dikonfigurasi. Isi IDE_RUNNER_IMAGE dengan image tes proyek.';
+            }
             $probe = new \Symfony\Component\Process\Process(['docker','image','inspect','--format','{{.Id}}',$image]);
             try {
-                if ($probe->setTimeout(5)->run() === 0) return null;
-            } catch (\RuntimeException) {}
+                if ($probe->setTimeout(5)->run() === 0) {
+                    return null;
+                }
+            } catch (\RuntimeException) {
+            }
             return 'Runner Docker tidak tersedia. Periksa Docker dan image tes proyek.';
         }
         try {
@@ -93,13 +107,17 @@ class Projects
         } catch (\RuntimeException) {
             return 'Inisialisasi repository Git di folder ini untuk memakai Agent.';
         }
-        if (realpath($root) !== realpath($path)) return 'Folder ini subfolder Git. Pilih repo induk yang sudah didaftarkan secara eksplisit.';
+        if (realpath($root) !== realpath($path)) {
+            return 'Folder ini subfolder Git. Pilih repo induk yang sudah didaftarkan secara eksplisit.';
+        }
         try {
             $this->repo->git($path, ['rev-parse','--verify','HEAD']);
         } catch (\RuntimeException) {
             return 'Folder ini belum memiliki commit awal.';
         }
-        if (trim($this->repo->git($path, ['status','--porcelain'])) !== '') return 'Simpan dan commit perubahan lokal sebelum memulai tugas.';
+        if (trim($this->repo->git($path, ['status','--porcelain'])) !== '') {
+            return 'Simpan dan commit perubahan lokal sebelum memulai tugas.';
+        }
         return $image ? null : 'Konfigurasikan image runner dengan harness:register atau IDE_RUNNER_IMAGE.';
     }
 
@@ -108,13 +126,15 @@ class Projects
         $folder = base_path('folder-generated');
         File::ensureDirectoryExists($folder);
         $uid = request()->user()->id;
-        $default = ['id'=>'ide','name'=>'Folder IDE (folder-generated)','workspace'=>null,'role'=>self::ROLE_OWNER,'owner_name'=>null];
+        $default = ['id' => 'ide','name' => 'Folder IDE (folder-generated)','workspace' => null,'role' => self::ROLE_OWNER,'owner_name' => null];
         $rows = DB::table('workspaces')
             ->join('users', 'users.id', '=', 'workspaces.user_id')
             ->where(function ($q) use ($uid) {
                 $q->where('workspaces.user_id', $uid)
-                    ->orWhereIn('workspaces.id',
-                        DB::table('project_members')->where('user_id', $uid)->select('workspace_id'));
+                    ->orWhereIn(
+                        'workspaces.id',
+                        DB::table('project_members')->where('user_id', $uid)->select('workspace_id')
+                    );
             })
             ->orderBy('workspaces.name')
             ->get(['workspaces.id', 'workspaces.user_id', 'workspaces.name', 'workspaces.path', 'workspaces.image', 'users.name as owner_name']);
@@ -127,22 +147,24 @@ class Projects
             } else {
                 $owned = $space->user_id === $uid;
                 $others[] = [
-                    'id'=>(string)$space->id,
-                    'name'=>$space->name,
-                    'workspace'=>$space->id,
-                    'reason'=>$reason,
-                    'role'=>$owned ? self::ROLE_OWNER : self::ROLE_MEMBER,
-                    'owner_name'=>$owned ? null : $space->owner_name,
+                    'id' => (string) $space->id,
+                    'name' => $space->name,
+                    'workspace' => $space->id,
+                    'reason' => $reason,
+                    'role' => $owned ? self::ROLE_OWNER : self::ROLE_MEMBER,
+                    'owner_name' => $owned ? null : $space->owner_name,
                 ];
             }
         }
-        if (!array_key_exists('reason',$default)) $default['reason'] = $this->reason($folder,config('services.ide_runner_image'));
+        if (!array_key_exists('reason', $default)) {
+            $default['reason'] = $this->reason($folder, config('services.ide_runner_image'));
+        }
         return [$default, ...$others];
     }
 
     public function prepare()
     {
-        return response()->json(['workspace'=>$this->folderWorkspace()]);
+        return response()->json(['workspace' => $this->folderWorkspace()]);
     }
 
     public function folderWorkspace(): int
@@ -156,11 +178,11 @@ class Projects
             DB::table('users')->where('id', $owner)->lockForUpdate()->first();
             foreach (DB::table('workspaces')->where('user_id', $owner)->get() as $space) {
                 if (realpath($space->path) === $path) {
-                    DB::table('workspaces')->where('id', $space->id)->update(['image'=>$image]);
+                    DB::table('workspaces')->where('id', $space->id)->update(['image' => $image]);
                     return $space->id;
                 }
             }
-            return DB::table('workspaces')->insertGetId(['user_id'=>$owner, 'path'=>$path, 'name'=>basename($path), 'image'=>$image]);
+            return DB::table('workspaces')->insertGetId(['user_id' => $owner, 'path' => $path, 'name' => basename($path), 'image' => $image]);
         });
     }
 
@@ -173,6 +195,7 @@ class Projects
     }
 
     /** Buat proyek baru: folder di project-workspaces/ + repo Git + baris workspaces. */
+    /** Buat proyek baru: folder di project-workspaces/ + repo Git + baris workspaces. */
     public function create()
     {
         $name = trim((string) request()->input('name', ''));
@@ -181,29 +204,34 @@ class Projects
 
         $slug = Str::slug($name, '-');
         if ($slug === '') {
-            $slug = 'proyek-'.bin2hex(random_bytes(3));
+            $slug = 'proyek-' . bin2hex(random_bytes(3));
         }
 
         $root = $this->projectsRoot();
         $realRoot = realpath($root);
         abort_unless($realRoot, 422, 'Lokasi proyek tidak valid.');
 
-        $path = $root.DIRECTORY_SEPARATOR.$slug;
+        $path = $root . DIRECTORY_SEPARATOR . $slug;
         for ($i = 2; file_exists($path); $i++) {
-            $path = $root.DIRECTORY_SEPARATOR.$slug.'-'.$i;
+            $path = $root . DIRECTORY_SEPARATOR . $slug . '-' . $i;
         }
-        abort_unless(str_starts_with($path, $realRoot.DIRECTORY_SEPARATOR), 422, 'Lokasi proyek tidak valid.');
+        abort_unless(str_starts_with($path, $realRoot . DIRECTORY_SEPARATOR), 422, 'Lokasi proyek tidak valid.');
 
         $user = request()->user();
         $id = DB::transaction(function () use ($name, $path, $user) {
-            File::ensureDirectoryExists($path);
+            File::ensureDirectoryExists($path, 0o777, true);
+            @chmod($path, 0o777); // 👈 Set permission folder utama proyek agar bisa ditulis container Docker
+
             // Halaman awal proyek agar bisa langsung dibuka di /site/{id}/ dan diedit dari IDE.
-            File::put($path.DIRECTORY_SEPARATOR.'index.php', $this->starterIndexPhp($name));
+            $indexPath = $path . DIRECTORY_SEPARATOR . 'index.php';
+            File::put($indexPath, $this->starterIndexPhp($name));
+            @chmod($indexPath, 0o777); // 👈 Set permission file awal
+
             try {
                 $this->repo->git($path, ['init', '--initial-branch=main']);
                 $this->repo->git($path, ['config', 'core.autocrlf', 'false']);
-                $this->repo->git($path, ['-c', 'user.name='.$user->name, '-c', 'user.email='.$user->email, 'add', 'index.php']);
-                $this->repo->git($path, ['-c', 'user.name='.$user->name, '-c', 'user.email='.$user->email, 'commit', '-m', 'Proyek awal: '.$name]);
+                $this->repo->git($path, ['-c', 'user.name=' . $user->name, '-c', 'user.email=' . $user->email, 'add', 'index.php']);
+                $this->repo->git($path, ['-c', 'user.name=' . $user->name, '-c', 'user.email=' . $user->email, 'commit', '-m', 'Proyek awal: ' . $name]);
             } catch (\RuntimeException) {
                 // Git opsional saat membuat; reason() akan melaporkannya bila diperlukan.
             }
@@ -223,29 +251,29 @@ class Projects
     {
         $safe = htmlspecialchars($name, ENT_QUOTES, 'UTF-8');
         $template = <<<'PHP'
-<?php
-// Halaman awal proyek. Edit file ini dari IDE, lalu muat ulang situs untuk melihat hasilnya.
-$judul = '__JUDUL__';
-$sekarang = date('d M Y H:i');
-?>
-<!doctype html>
-<html lang="id">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title><?= htmlspecialchars($judul) ?></title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.6; color: #111827; }
-    code { background: #f3f4f6; padding: 0.1rem 0.35rem; border-radius: 0.25rem; }
-  </style>
-</head>
-<body>
-  <h1><?= htmlspecialchars($judul) ?></h1>
-  <p>Situs ini dikembangkan di dalam PBKK-FP. Ubah file <code>index.php</code> dari IDE, simpan, lalu muat ulang halaman ini.</p>
-  <p>Halaman terakhir dimuat: <?= htmlspecialchars($sekarang) ?></p>
-</body>
-</html>
-PHP;
+            <?php
+            // Halaman awal proyek. Edit file ini dari IDE, lalu muat ulang situs untuk melihat hasilnya.
+            $judul = '__JUDUL__';
+            $sekarang = date('d M Y H:i');
+            ?>
+            <!doctype html>
+            <html lang="id">
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1">
+              <title><?= htmlspecialchars($judul) ?></title>
+              <style>
+                body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.6; color: #111827; }
+                code { background: #f3f4f6; padding: 0.1rem 0.35rem; border-radius: 0.25rem; }
+              </style>
+            </head>
+            <body>
+              <h1><?= htmlspecialchars($judul) ?></h1>
+              <p>Situs ini dikembangkan di dalam PBKK-FP. Ubah file <code>index.php</code> dari IDE, simpan, lalu muat ulang halaman ini.</p>
+              <p>Halaman terakhir dimuat: <?= htmlspecialchars($sekarang) ?></p>
+            </body>
+            </html>
+            PHP;
 
         return str_replace('__JUDUL__', $safe, $template);
     }
@@ -296,7 +324,7 @@ PHP;
         // Hanya hapus folder yang memang berada di bawah project-workspaces/
         // (mis. folder yang didaftarkan lewat harness:register tidak disentuh).
         $root = realpath($this->projectsRoot());
-        if ($root && $path && $path !== $root && str_starts_with($path, $root.DIRECTORY_SEPARATOR)) {
+        if ($root && $path && $path !== $root && str_starts_with($path, $root . DIRECTORY_SEPARATOR)) {
             File::deleteDirectory($path);
         }
 
