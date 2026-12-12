@@ -20,6 +20,7 @@ npm run build
 
 # Rebuild these only when the corresponding Docker runner changes.
 sudo docker build -t sandbox-runner:latest .
+sudo docker build -t ide-preview-php:local docker/preview
 sudo docker build -t harness-php:local docker/harness
 
 php artisan migrate --force

@@ -64,7 +64,9 @@
             "npx concurrently -c \"#93c5fd,#c4b5fd,#fdba74\" \"php artisan serve\" \"php artisan queue:listen --tries=1 --timeout=0\" \"npm run dev\" \"npm --prefix terminal-gateway run dev\" --names='server,queue,vite,terminal-gateway'"
         ],
         "docker:build": [
-            "docker build -t sandbox-runner:latest ."
+            "docker build -t sandbox-runner:latest .",
+            "docker build -t ide-preview-php:local docker/preview",
+            "docker build -t harness-php:local docker/harness"
         ],
         "lint": [
             "pint --parallel"
