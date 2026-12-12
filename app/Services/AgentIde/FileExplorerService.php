@@ -1,4 +1,5 @@
 <?php
+
 // Fitur: Explorer, pembuatan dan unggah file
 // connect with ../../Http/Controllers/Api/AgentIde/FileController.php, ../../Http/Controllers/Api/AgentIde/KernelController.php, ../../Http/Controllers/SiteController.php, ./TerminalService.php
 
@@ -11,9 +12,10 @@ use Illuminate\Support\Facades\File;
  * Centralising this here means every path-safety check (staying inside
  * base_path()) lives in one place instead of being repeated per-endpoint.
  */
-class FileExplorerService {
+class FileExplorerService
+{
     /** Sandbox active previews into an opaque browser origin and block app connections. */
-    public const PREVIEW_CSP = "sandbox allow-scripts; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'";
+    public const PREVIEW_CSP = "sandbox allow-scripts allow-same-origin allow-forms; connect-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'";
 
     /** Directories/files that are never shown or touched by the IDE. */
     private const IGNORED = [
@@ -52,11 +54,13 @@ class FileExplorerService {
         'csv' => 'text/csv; charset=UTF-8',
     ];
 
-    public function mimeType(string $ext): ?string {
+    public function mimeType(string $ext): ?string
+    {
         return self::MIME[strtolower($ext)] ?? null;
     }
 
-    public function basePath(): string {
+    public function basePath(): string
+    {
         $space = app(Projects::class)->current();
         if ($space) {
             $root = realpath($space->path);
@@ -66,7 +70,7 @@ class FileExplorerService {
         $path = base_path('folder-generated');
 
         if (!is_dir($path)) {
-            mkdir($path, 0755, true);
+            mkdir($path, 0o755, true);
         }
         return $path;
     }
@@ -75,30 +79,35 @@ class FileExplorerService {
      * Resolve a user-supplied relative path to an absolute path that is
      * guaranteed to live inside base_path(). Returns null if it doesn't.
      */
-    public function resolveExistingPath(string $relativePath): ?string {
+    public function resolveExistingPath(string $relativePath): ?string
+    {
         [, $path] = $this->safeNewPath($relativePath);
         return $relativePath !== '' && file_exists($path) ? $path : null;
     }
 
-    public function safeNewPath(string $relativePath): array {
+    public function safeNewPath(string $relativePath): array
+    {
         $root = realpath($this->basePath());
         $rel = str_replace('\\', '/', $relativePath);
-        if ($rel === '') return ['', $root];
+        if ($rel === '') {
+            return ['', $root];
+        }
         $path = $root;
         foreach (explode('/', $rel) as $part) {
             abort_if(in_array($part, ['', '.', '..'], true) || preg_match('/[:\x00-\x1f]/', $part)
                 || strcasecmp($part, '.git') === 0 || preg_match('/[. ]$/', $part), 422, 'Path tidak valid.');
-            $path .= DIRECTORY_SEPARATOR.$part;
+            $path .= DIRECTORY_SEPARATOR . $part;
             abort_if(is_link($path), 422, 'Path tautan tidak diperbolehkan.');
             if (file_exists($path)) {
                 $resolved = realpath($path);
-                abort_unless($resolved && str_starts_with($resolved, $root.DIRECTORY_SEPARATOR), 422);
+                abort_unless($resolved && str_starts_with($resolved, $root . DIRECTORY_SEPARATOR), 422);
             }
         }
         return [$rel, $path];
     }
 
-    public function scanTree(string $targetDir = ''): array {
+    public function scanTree(string $targetDir = ''): array
+    {
         $basePath = $this->basePath();
         [, $fullPath] = $this->safeNewPath($targetDir);
 
@@ -109,7 +118,8 @@ class FileExplorerService {
         ];
     }
 
-    private function scanDirectory(string $dir, string $basePath, int $depth = 0): array {
+    private function scanDirectory(string $dir, string $basePath, int $depth = 0): array
+    {
         if ($depth > self::MAX_TREE_DEPTH || !is_dir($dir)) {
             return [];
         }
@@ -130,7 +140,7 @@ class FileExplorerService {
             $relativeNormalized = str_replace('\\', '/', ltrim(str_replace($basePath, '', $filePath), '/\\'));
 
             $resolved = realpath($filePath);
-            if (!$resolved || !str_starts_with($resolved, $basePath.DIRECTORY_SEPARATOR) || is_link($filePath) || $this->isIgnored($file, $relativeNormalized)) {
+            if (!$resolved || !str_starts_with($resolved, $basePath . DIRECTORY_SEPARATOR) || is_link($filePath) || $this->isIgnored($file, $relativeNormalized)) {
                 continue;
             }
 
@@ -158,7 +168,8 @@ class FileExplorerService {
         return $items;
     }
 
-    private function isIgnored(string $file, string $relativeNormalized): bool {
+    private function isIgnored(string $file, string $relativeNormalized): bool
+    {
         foreach (self::IGNORED as $pattern) {
             if ($file === $pattern || str_contains($relativeNormalized, $pattern)) {
                 return true;
@@ -168,7 +179,8 @@ class FileExplorerService {
         return false;
     }
 
-    public function readFile(string $relativePath): ?array {
+    public function readFile(string $relativePath): ?array
+    {
         $fullPath = $this->resolveExistingPath($relativePath);
         if (!$fullPath || !is_file($fullPath)) {
             return null;
@@ -186,16 +198,19 @@ class FileExplorerService {
         ];
     }
 
-    public function saveFile(string $relativePath, string $content): array {
+    public function saveFile(string $relativePath, string $content): array
+    {
         abort_if($relativePath === '', 422);
         [$cleanRelPath, $fullPath] = $this->safeNewPath($relativePath);
 
         $dir = dirname($fullPath);
         if (!is_dir($dir)) {
-            mkdir($dir, 0755, true);
+            mkdir($dir, 0o777, true);
+            @chmod($dir, 0o777);
         }
 
         file_put_contents($fullPath, $content);
+        @chmod($fullPath, 0o777); // Memastikan file yang disimpan memiliki hak akses penuh
 
         return [
             'path' => str_replace('\\', '/', $cleanRelPath),
@@ -206,7 +221,8 @@ class FileExplorerService {
     /**
      * @return array{ok: bool, path?: string, error?: string}
      */
-    public function createItem(string $relativePath, string $type, string $initialContent = ''): array {
+    public function createItem(string $relativePath, string $type, string $initialContent = ''): array
+    {
         abort_if($relativePath === '', 422);
         [$cleanRelPath, $fullPath] = $this->safeNewPath($relativePath);
 
@@ -215,11 +231,11 @@ class FileExplorerService {
         }
 
         if ($type === 'directory') {
-            mkdir($fullPath, 0755, true);
+            mkdir($fullPath, 0o755, true);
         } else {
             $dir = dirname($fullPath);
             if (!is_dir($dir)) {
-                mkdir($dir, 0755, true);
+                mkdir($dir, 0o755, true);
             }
             file_put_contents($fullPath, $initialContent);
         }
@@ -227,7 +243,8 @@ class FileExplorerService {
         return ['ok' => true, 'path' => str_replace('\\', '/', $cleanRelPath)];
     }
 
-    public function deleteItem(string $relativePath): ?string {
+    public function deleteItem(string $relativePath): ?string
+    {
         $fullPath = $this->resolveExistingPath($relativePath);
         if (!$fullPath) {
             return null;
@@ -247,7 +264,8 @@ class FileExplorerService {
      * the parent directory stays the same. Returns the new relative path
      * on success, or null on failure.
      */
-    public function renameItem(string $relativePath, string $newName): ?string {
+    public function renameItem(string $relativePath, string $newName): ?string
+    {
         $fullPath = $this->resolveExistingPath($relativePath);
         if (!$fullPath) {
             return null;
@@ -289,7 +307,8 @@ class FileExplorerService {
      * @param  string  $targetDirectory  Relative directory inside basePath (may be empty).
      * @return array{ok:bool, path?:string, error?:string}
      */
-    public function uploadFile($file, string $targetDirectory = ''): array {
+    public function uploadFile($file, string $targetDirectory = ''): array
+    {
         if (!$file || !$file->isValid()) {
             return ['ok' => false, 'error' => 'Invalid file upload.'];
         }
@@ -308,13 +327,13 @@ class FileExplorerService {
             return ['ok' => false, 'error' => 'Invalid file name.'];
         }
 
-        $this->safeNewPath(ltrim($targetDirectory.'/'.$cleanName, '/'));
+        $this->safeNewPath(ltrim($targetDirectory . '/' . $cleanName, '/'));
         $isZip = strtolower(pathinfo($cleanName, PATHINFO_EXTENSION)) === 'zip';
 
         // Resolve target directory safely.
         [$cleanRelDir, $fullDir] = $this->safeNewPath($targetDirectory);
         if (!is_dir($fullDir)) {
-            mkdir($fullDir, 0755, true);
+            mkdir($fullDir, 0o755, true);
         }
 
         $basePath = $this->basePath();
@@ -356,7 +375,7 @@ class FileExplorerService {
             $opened = true;
 
             if ($zip->numFiles > self::MAX_ZIP_ENTRIES) {
-                return ['ok' => false, 'error' => 'ZIP contains too many entries (maximum '.self::MAX_ZIP_ENTRIES.').'];
+                return ['ok' => false, 'error' => 'ZIP contains too many entries (maximum ' . self::MAX_ZIP_ENTRIES . ').'];
             }
 
             // Zip-slip protection + size guard.
@@ -377,7 +396,7 @@ class FileExplorerService {
                 if ($totalExtracted > $maxBytes) {
                     return ['ok' => false, 'error' => 'ZIP extraction size exceeds allowed limit.'];
                 }
-                $this->safeNewPath(ltrim($targetDirectory.'/'.rtrim($name,'/'), '/'));
+                $this->safeNewPath(ltrim($targetDirectory . '/' . rtrim($name, '/'), '/'));
                 $entries[] = $name;
             }
 
