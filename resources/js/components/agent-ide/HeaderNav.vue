@@ -2,6 +2,7 @@
 connect with ../../composables/useIdeApi.ts, ../../composables/useIdeState.ts, ../../pages/AgentIdeApp.vue
 connect with ../../app/Http/Controllers/SiteController.php, ./EditorPane.vue -->
 <script setup lang="ts">
+import { isLight, toggleTheme } from '@/composables/useTheme';
 import { computed, inject } from 'vue';
 import type { IdeApi } from '@/composables/useIdeApi';
 import type { useIdeState } from '@/composables/useIdeState';
@@ -215,6 +216,16 @@ const siteUrl = computed(() =>
       >
         <i class="fa-solid fa-key text-[11px]"></i>
         <span class="hidden md:inline">Kunci API</span>
+      </button>
+
+      <button
+        type="button"
+        :title="isLight ? 'Pakai mode gelap' : 'Pakai mode terang'"
+        :aria-label="isLight ? 'Pakai mode gelap' : 'Pakai mode terang'"
+        class="px-2 py-1 text-slate-400 hover:text-slate-100 hover:bg-slate-800/80 text-xs rounded-md transition"
+        @click="toggleTheme"
+      >
+        <i :class="isLight ? 'fa-solid fa-moon' : 'fa-solid fa-sun'"></i>
       </button>
 
       <form action="/logout" method="POST">

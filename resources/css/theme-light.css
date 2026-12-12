@@ -1,0 +1,131 @@
+/* Fitur: Tema terang
+connect with ./app.css, ../js/composables/useTheme.ts */
+html[data-theme='light'] {
+    color-scheme: light;
+    --ide-editor-bg: #f3f4f6;
+    --color-slate-100: #0f172a;
+    --color-slate-200: #1e293b;
+    --color-slate-300: #334155;
+    --color-slate-400: #475569;
+    --color-slate-500: #62748e;
+    --color-slate-600: #94a3b8;
+    --color-slate-700: #cbd5e1;
+    --color-slate-800: #d8dde5;
+    --color-slate-900: #f3f4f6;
+    --color-slate-950: #eaecf0;
+    --color-gray-100: #0f172a;
+    --color-gray-200: #1e293b;
+    --color-gray-300: #334155;
+    --color-gray-400: #475569;
+    --color-gray-500: #62748e;
+    --color-gray-600: #94a3b8;
+    --color-gray-700: #cbd5e1;
+    --color-gray-800: #d8dde5;
+    --color-gray-900: #f3f4f6;
+    --color-gray-950: #eaecf0;
+    --color-indigo-950: #eef2ff;
+    --color-indigo-900: #e0e7ff;
+    --color-indigo-200: #3730a3;
+    --color-indigo-300: #4338ca;
+    --color-indigo-400: #4f46e5;
+    --color-emerald-950: #ecfdf5;
+    --color-emerald-900: #d1fae5;
+    --color-emerald-200: #065f46;
+    --color-emerald-300: #047857;
+    --color-emerald-400: #059669;
+    --color-amber-950: #fffbeb;
+    --color-amber-900: #fef3c7;
+    --color-amber-200: #92400e;
+    --color-amber-300: #b45309;
+    --color-amber-400: #b45309;
+    --color-rose-950: #fff1f2;
+    --color-rose-900: #ffe4e6;
+    --color-rose-200: #9f1239;
+    --color-rose-300: #be123c;
+    --color-rose-400: #e11d48;
+    --color-red-950: #fef2f2;
+    --color-red-900: #fee2e2;
+    --color-red-200: #991b1b;
+    --color-red-300: #b91c1c;
+    --color-red-400: #dc2626;
+    --color-sky-950: #f0f9ff;
+    --color-sky-900: #e0f2fe;
+    --color-sky-200: #075985;
+    --color-sky-300: #0369a1;
+    --color-sky-400: #0284c7;
+    --color-purple-950: #faf5ff;
+    --color-purple-900: #f3e8ff;
+    --color-purple-200: #6b21a8;
+    --color-purple-300: #7e22ce;
+    --color-purple-400: #9333ea;
+    --color-violet-950: #f5f3ff;
+    --color-violet-900: #ede9fe;
+    --color-violet-200: #5b21b6;
+    --color-violet-300: #6d28d9;
+    --color-violet-400: #7c3aed;
+    --color-cyan-950: #ecfeff;
+    --color-cyan-900: #cffafe;
+    --color-cyan-200: #155e75;
+    --color-cyan-300: #0e7490;
+    --color-cyan-400: #0891b2;
+    --color-blue-950: #eff6ff;
+    --color-blue-900: #dbeafe;
+    --color-blue-200: #1e40af;
+    --color-blue-300: #1d4ed8;
+    --color-blue-400: #2563eb;
+}
+
+html[data-theme='light'] [class~="bg-[#060910]"] { background-color: #e4e7ec; }
+html[data-theme='light'] [class~="bg-[#070b14]"] { background-color: #e4e7ec; }
+html[data-theme='light'] [class~="bg-[#080c14]"] { background-color: #e4e7ec; }
+html[data-theme='light'] [class~="bg-[#090d16]"] { background-color: #e4e7ec; }
+html[data-theme='light'] [class~="bg-[#0a1020]"] { background-color: #e4e7ec; }
+html[data-theme='light'] [class~="bg-[#0b0f19]"] { background-color: #e4e7ec; }
+html[data-theme='light'] [class~="bg-[#0b0f19]/60"] { background-color: color-mix(in srgb, #e4e7ec 60%, transparent); }
+html[data-theme='light'] [class~="bg-[#0b0f19]/95"] { background-color: color-mix(in srgb, #e4e7ec 95%, transparent); }
+html[data-theme='light'] [class~="bg-[#0b0f1a]"] { background-color: #f3f4f6; }
+html[data-theme='light'] [class~="bg-[#0b101d]"] { background-color: #eaecf0; }
+html[data-theme='light'] [class~="bg-[#0b1120]"] { background-color: #f3f4f6; }
+html[data-theme='light'] [class~="bg-[#0b1120]/80"] { background-color: color-mix(in srgb, #f3f4f6 80%, transparent); }
+html[data-theme='light'] [class~="bg-[#0c101c]"] { background-color: #f3f4f6; }
+html[data-theme='light'] [class~="bg-[#0c111e]"] { background-color: #eaecf0; }
+html[data-theme='light'] [class~="bg-[#0d1220]"] { background-color: #eaecf0; }
+html[data-theme='light'] [class~="bg-[#0d1322]"] { background-color: #eaecf0; }
+html[data-theme='light'] [class~="bg-[#0d1424]"] { background-color: #eaecf0; }
+html[data-theme='light'] [class~="bg-[#0e1424]"] { background-color: #f3f4f6; }
+html[data-theme='light'] [class~="bg-[#0e1629]"] { background-color: #eaecf0; }
+html[data-theme='light'] [class~="bg-[#0f172a]"] { background-color: #eaecf0; }
+html[data-theme='light'] [class~="via-[#131c38]"] { --tw-gradient-via: #e0e7ff; }
+html[data-theme='light'] [class~="to-[#0e1424]"] { --tw-gradient-to: #f3f4f6; }
+
+/* text-white tetap putih di atas tombol berwarna */
+html[data-theme='light'] .text-white:not([class*='bg-indigo-6'],[class*='bg-indigo-7'],[class*='bg-emerald-6'],[class*='bg-emerald-7'],[class*='bg-sky-6'],[class*='bg-sky-7'],[class*='bg-blue-6'],[class*='bg-blue-7'],[class*='bg-rose-6'],[class*='bg-rose-7'],[class*='bg-red-6'],[class*='bg-red-7'],[class*='bg-amber-6'],[class*='bg-amber-7'],[class*='bg-violet-6'],[class*='bg-violet-7'],[class*='bg-purple-6'],[class*='bg-purple-7'],[class*='bg-gradient'],[class*='bg-gradient'] *),
+html[data-theme='light'] .hover\:text-white:hover:not([class*='bg-indigo-6'],[class*='bg-indigo-7'],[class*='bg-emerald-6'],[class*='bg-emerald-7'],[class*='bg-sky-6'],[class*='bg-sky-7'],[class*='bg-blue-6'],[class*='bg-blue-7'],[class*='bg-rose-6'],[class*='bg-rose-7'],[class*='bg-red-6'],[class*='bg-red-7'],[class*='bg-amber-6'],[class*='bg-amber-7'],[class*='bg-violet-6'],[class*='bg-violet-7'],[class*='bg-purple-6'],[class*='bg-purple-7'],[class*='bg-gradient'],[class*='bg-gradient'] *) { color: #0f172a; }
+html[data-theme='light'] .text-slate-950 { color: #020617; }
+
+html[data-theme='light'] body { background-color: #e4e7ec; color: #1e293b; }
+html[data-theme='light'] ::-webkit-scrollbar-track { background: #e4e7ec; }
+html[data-theme='light'] ::-webkit-scrollbar-thumb { background: #cbd5e1; }
+html[data-theme='light'] .task-card, html[data-theme='light'] .task-card .task-detail { background: #f3f4f6; border-color: #d8dde5; }
+html[data-theme='light'] .markdown-body { color: #1e293b; }
+html[data-theme='light'] .markdown-body h1, html[data-theme='light'] .markdown-body h2, html[data-theme='light'] .markdown-body h3, html[data-theme='light'] .markdown-body h4 { color: #0f172a; }
+html[data-theme='light'] .markdown-body strong { color: #020617; }
+html[data-theme='light'] .markdown-body em { color: #334155; }
+html[data-theme='light'] .markdown-body a { color: #4f46e5; }
+html[data-theme='light'] .markdown-body a:hover { color: #4338ca; }
+html[data-theme='light'] .markdown-body blockquote { color: #334155; }
+html[data-theme='light'] .markdown-body hr { border-top: 1px solid #cbd5e1; }
+html[data-theme='light'] .markdown-body :not(pre) > code { background: #e4e7ec; border: 1px solid #cbd5e1; color: #0369a1; }
+html[data-theme='light'] .markdown-body pre { background: #eaecf0; border: 1px solid #e4e7ec; }
+html[data-theme='light'] .markdown-body pre code { color: #1e293b; }
+html[data-theme='light'] .markdown-body th, html[data-theme='light'] .markdown-body td { border: 1px solid #cbd5e1; }
+html[data-theme='light'] .markdown-body th { background: #e4e7ec; color: #0f172a; }
+html[data-theme='light'] .diff-line-add { color: #065f46; }
+html[data-theme='light'] .diff-line-del { color: #9f1239; }
+html[data-theme='light'] .diff-line-same { color: #475569; }
+
+/* Riwayat Tugas: menimpa latar gelap dari style HarnessPanel */
+html[data-theme='light'] .task-detail { background: #f3f4f6; border-color: #cbd5e1; }
+
+/* Ikon folder tetap kuning seperti di mode gelap */
+html[data-theme='light'] .fa-folder.text-amber-400 { color: oklch(82.8% 0.189 84.429); }

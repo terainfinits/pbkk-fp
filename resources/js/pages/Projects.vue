@@ -3,6 +3,7 @@ connect with ../../app/Services/AgentIde/Projects.php, ../../app/Http/Controller
 connect with ../../routes/web.php, ../pages/AgentIdeApp.vue
 connect with ../components/agent-ide/HeaderNav.vue -->
 <script setup lang="ts">
+import { isLight, toggleTheme } from '@/composables/useTheme';
 import { computed, ref } from 'vue';
 import { Head, router } from '@inertiajs/vue3';
 
@@ -196,7 +197,18 @@ const siteUrl = (p: Project) => `/site/${encodeURIComponent(p.id)}/`;
                         <span class="text-indigo-300">IDE</span></span
                     >
                 </div>
-                <form action="/logout" method="POST">
+                <div class="flex items-center gap-2">
+      <button
+        type="button"
+        :title="isLight ? 'Pakai mode gelap' : 'Pakai mode terang'"
+        :aria-label="isLight ? 'Pakai mode gelap' : 'Pakai mode terang'"
+        class="rounded-md px-2.5 py-1.5 text-xs text-slate-400 transition hover:text-slate-100"
+        @click="toggleTheme"
+      >
+        <i :class="isLight ? 'fa-solid fa-moon' : 'fa-solid fa-sun'"></i>
+      </button>
+
+      <form action="/logout" method="POST">
                     <input type="hidden" name="_token" :value="csrfToken" />
                     <button
                         type="submit"
@@ -206,6 +218,7 @@ const siteUrl = (p: Project) => `/site/${encodeURIComponent(p.id)}/`;
                         <span>Logout</span>
                     </button>
                 </form>
+                </div>
             </div>
         </header>
 

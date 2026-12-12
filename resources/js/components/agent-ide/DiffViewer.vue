@@ -1,6 +1,7 @@
 <!-- Fitur: Editor teks dan peninjauan diff
 connect with ./EditorPane.vue, ./HarnessPanel.vue -->
 <script setup lang="ts">
+import { defineIdeThemes, isLight } from '@/composables/useTheme';
 import { ref, watch, nextTick, shallowRef, onMounted} from 'vue';
 // Import monaco-editor lazily only in browser to avoid SSR "define is not defined" error
 let monaco: typeof import('monaco-editor') | undefined;
@@ -38,27 +39,21 @@ const diffEditorRef = ref<any>(null);
 
 watch(() => props.modifiedCode, (val) => { currentModified.value = val; });
 
+const themeName = () => (isLight.value ? 'my-custom-light' : 'my-custom-dark');
+
+watch(isLight, () => (diffEditorRef.value as any)?.getEditor?.()?.updateOptions({ theme: themeName() }));
+
 async function handleDiffEditorMount(editor: any) {
   try {
     const mon = await loadMonaco();
     if (mon && isBrowser) {
-      mon.editor.defineTheme('my-custom-dark', {
-        base: 'vs-dark',
-        inherit: true,
-        rules: [],
-        colors: {
-          'editor.background': '#0b0f1a',
-          // Force the background of the diff gutter/margin to match
-          'diffEditor.insertedTextBackground': '#10b98120',
-          'diffEditor.removedTextBackground': '#ef444420',
-        }
-      });
+      defineIdeThemes(mon);
     }
   } catch (e) {
     // Ignore if already defined
   }
 
-  editor.updateOptions({ theme: 'my-custom-dark' });
+  editor.updateOptions({ theme: themeName() });
 
   nextTick(() => {
     setTimeout(() => {
@@ -78,7 +73,7 @@ watch(
           if (editor) {
             editor.layout();
             // Re-assert theme just in case
-            editor.updateOptions({ theme: 'my-custom-dark' });
+            editor.updateOptions({ theme: themeName() });
           }
         } catch(e) { /* ignore */ }
       }, 50);
@@ -159,7 +154,7 @@ function handleClose() {
           v-model:value="currentModified"
           :original="originalCode"
           :language="language || 'plaintext'"
-          theme="my-custom-dark"
+          :theme="themeName()"
           :options="{
             renderSideBySide: true,
             readOnly: !!reviewOnly,
@@ -189,11 +184,11 @@ function handleClose() {
 :deep(.monaco-editor .margin),
 :deep(.inputarea),
 :deep(.overflow-guard) {
-  background-color: #0b0f1a !important;
+  background-color: var(--ide-editor-bg, #0b0f1a) !important;
 }
 
 /* Ensure the empty side of a new file diff doesn't show default light styling */
 :deep(.monaco-diff-editor .editor.original) {
-  background-color: #0b0f1a !important;
+  background-color: var(--ide-editor-bg, #0b0f1a) !important;
 }
 </style>

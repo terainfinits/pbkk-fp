@@ -3,6 +3,7 @@ connect with ../../composables/useIdeApi.ts, ../../composables/useIdeState.ts, .
 connect with ./ChatPanel.vue, ./DiffViewer.vue, ./HeaderNav.vue
 connect with ./SidebarExplorer.vue, ./TerminalDrawer.vue -->
 <script setup lang="ts">
+import { defineIdeThemes, isLight } from '@/composables/useTheme';
 import { computed, inject, nextTick, onMounted, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
 import { applyHunkDecisions, computeDiffSegments, type DiffSegment, type HunkDecision } from '@/lib/hunkDiff';
 import TerminalDrawer from './TerminalDrawer.vue';
@@ -169,7 +170,7 @@ const editorLanguage = computed(() => {
   return languageMap[ext] || ext;
 });
 
-const currentTheme = ref('my-custom-dark');
+const currentTheme = computed(() => (isLight.value ? 'my-custom-light' : 'my-custom-dark'));
 const monacoEditorInstance = shallowRef<any>(null);
 const pendingReveal = ref<{ path: string; line: number; column: number } | null>(null);
 
@@ -249,11 +250,8 @@ const handleEditorMount = async (editorInstance?: any) => {
   }
   const mon = await loadMonaco();
   if (mon && isBrowser) {
-    mon.editor.defineTheme('my-custom-dark', {
-      base: 'vs-dark', inherit: true, rules: [],
-      colors: { 'editor.background': '#0b0f1a' }
-    });
-    mon.editor.setTheme('my-custom-dark');
+    defineIdeThemes(mon);
+    mon.editor.setTheme(currentTheme.value);
     syncMonacoMarkers();
     if (pendingReveal.value && activeTab.value?.path === pendingReveal.value.path) {
       revealInEditor(pendingReveal.value.line, pendingReveal.value.column);
@@ -261,6 +259,8 @@ const handleEditorMount = async (editorInstance?: any) => {
     }
   }
 };
+
+watch(currentTheme, (theme) => monaco?.editor.setTheme(theme));
 
 watch(
   () => state.diagnostics.value,
@@ -799,7 +799,7 @@ onBeforeUnmount(() => {
           :original="state.proposal.value.before ?? ''"
           :value="state.proposal.value.code"
           :language="state.proposal.value.language"
-          theme="vs-dark"
+          :theme="currentTheme"
           :options="{ readOnly: true, renderSideBySide: true, automaticLayout: true, minimap: { enabled: false } }"
           class="h-full w-full"
         />
@@ -809,7 +809,7 @@ onBeforeUnmount(() => {
           :key="'proposal:' + state.proposal.value.path"
           :value="state.proposal.value.code"
           :language="state.proposal.value.language"
-          theme="vs-dark"
+          :theme="currentTheme"
           :options="{ readOnly: true, automaticLayout: true, minimap: { enabled: false } }"
           class="h-full w-full"
         />

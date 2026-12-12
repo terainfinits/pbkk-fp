@@ -2,6 +2,7 @@
 connect with ../../composables/useIdeApi.ts, ../../composables/useIdeState.ts, ./ChatPanel.vue
 connect with ./EditorPane.vue -->
 <script setup lang="ts">
+import { isLight } from '@/composables/useTheme';
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -341,6 +342,15 @@ function handleTerminalInput(data: string) {
   socket.send(new TextEncoder().encode(data));
 }
 
+const terminalTheme = () =>
+  isLight.value
+    ? { background: '#f3f4f6', foreground: '#1e293b', cursor: '#0f172a', selectionBackground: '#c7d2fe', green: '#047857', yellow: '#a16207', cyan: '#0e7490', white: '#475569', brightGreen: '#059669', brightYellow: '#b45309', brightCyan: '#0891b2', brightWhite: '#0f172a' }
+    : { background: '#0c101c', foreground: '#cccccc', cursor: '#ffffff' };
+
+watch(isLight, () => {
+  if (term) term.options.theme = terminalTheme();
+});
+
 /* ─── Lifecycle ─── */
 
 onMounted(() => {
@@ -348,11 +358,7 @@ onMounted(() => {
     cursorBlink: true,
     fontFamily: 'monospace',
     fontSize: 11,
-    theme: {
-      background: '#0c101c',
-      foreground: '#cccccc',
-      cursor: '#ffffff',
-    },
+    theme: terminalTheme(),
   });
 
   fitAddon = new FitAddon();
