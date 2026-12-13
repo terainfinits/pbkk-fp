@@ -18,6 +18,7 @@ class Projects
 {
     private const ROLE_OWNER = 'owner';
     private const ROLE_MEMBER = 'member';
+    private const ALLOWED_TEMPLATES = ['php', 'html', 'python', 'node'];
 
     public function __construct(private Repository $repo) {}
 
@@ -201,6 +202,12 @@ class Projects
         abort_if($name === '', 422, 'Nama proyek wajib diisi.');
         abort_if(mb_strlen($name) > 60, 422, 'Nama proyek maksimal 60 karakter.');
 
+        $template = strtolower(trim((string) request()->input('template', 'php')));
+        if ($template === '') {
+            $template = 'php';
+        }
+        abort_unless(in_array($template, self::ALLOWED_TEMPLATES, true), 422, 'Template proyek tidak valid.');
+
         $slug = Str::slug($name, '-');
         if ($slug === '') {
             $slug = 'proyek-' . bin2hex(random_bytes(3));
@@ -217,19 +224,21 @@ class Projects
         abort_unless(str_starts_with($path, $realRoot . DIRECTORY_SEPARATOR), 422, 'Lokasi proyek tidak valid.');
 
         $user = request()->user();
-        $id = DB::transaction(function () use ($name, $path, $user) {
+        $id = DB::transaction(function () use ($name, $path, $user, $template) {
             File::ensureDirectoryExists($path, 0o777, true);
             @chmod($path, 0o777); // 👈 Set permission folder utama proyek agar bisa ditulis container Docker
 
-            // Halaman awal proyek agar bisa langsung dibuka di /site/{id}/ dan diedit dari IDE.
-            $indexPath = $path . DIRECTORY_SEPARATOR . 'index.php';
-            File::put($indexPath, $this->starterIndexPhp($name));
-            @chmod($indexPath, 0o777); // 👈 Set permission file awal
+            foreach ($this->starterFiles($template, $name) as $relative => $content) {
+                $filePath = $path . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
+                File::ensureDirectoryExists(dirname($filePath), 0o777, true);
+                File::put($filePath, $content);
+                @chmod($filePath, 0o777);
+            }
 
             try {
                 $this->repo->git($path, ['init', '--initial-branch=main']);
                 $this->repo->git($path, ['config', 'core.autocrlf', 'false']);
-                $this->repo->git($path, ['-c', 'user.name=' . $user->name, '-c', 'user.email=' . $user->email, 'add', 'index.php']);
+                $this->repo->git($path, ['-c', 'user.name=' . $user->name, '-c', 'user.email=' . $user->email, 'add', '-A']);
                 $this->repo->git($path, ['-c', 'user.name=' . $user->name, '-c', 'user.email=' . $user->email, 'commit', '-m', 'Proyek awal: ' . $name]);
             } catch (\RuntimeException) {
                 // Git opsional saat membuat; reason() akan melaporkannya bila diperlukan.
@@ -242,7 +251,151 @@ class Projects
             ]);
         });
 
-        return response()->json(['success' => true, 'id' => (string) $id, 'name' => $name]);
+        return response()->json(['success' => true, 'id' => (string) $id, 'name' => $name, 'template' => $template]);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function starterFiles(string $template, string $name): array
+    {
+        return match ($template) {
+            'html' => $this->starterHtmlFiles($name),
+            'python' => $this->starterPythonFiles($name),
+            'node' => $this->starterNodeFiles($name),
+            default => ['index.php' => $this->starterIndexPhp($name)],
+        };
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function starterHtmlFiles(string $name): array
+    {
+        $safe = htmlspecialchars($name, ENT_QUOTES, 'UTF-8');
+        $html = <<<HTML
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{$safe}</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="card">
+    <h1>{$safe}</h1>
+    <p>Proyek statis HTML/CSS/JS siap pakai. Klik tombol di bawah untuk menguji JavaScript:</p>
+    <button id="counter-btn" type="button">Klik: <span id="count">0</span></button>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
+HTML;
+
+        $css = <<<'CSS'
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: system-ui, -apple-system, sans-serif;
+  background: #0f172a;
+  color: #f8fafc;
+  min-height: 100vh;
+  margin: 0;
+  display: grid;
+  place-items: center;
+}
+
+.card {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 1rem;
+  padding: 2rem;
+  max-width: 28rem;
+  width: 90%;
+}
+
+button {
+  background: #4f46e5;
+  color: #ffffff;
+  border: 0;
+  border-radius: 0.5rem;
+  padding: 0.6rem 1.1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+CSS;
+
+        $js = <<<'JS'
+const btn = document.getElementById('counter-btn');
+const countEl = document.getElementById('count');
+let count = 0;
+
+if (btn && countEl) {
+  btn.addEventListener('click', () => {
+    count += 1;
+    countEl.textContent = String(count);
+  });
+}
+JS;
+
+        return [
+            'index.html' => $html . "\n",
+            'style.css' => $css . "\n",
+            'app.js' => $js . "\n",
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function starterPythonFiles(string $name): array
+    {
+        $py = <<<PY
+"""Starter Python untuk proyek: {$name}."""
+
+
+def hitung_statistik(angka: list[int]) -> dict[str, float]:
+    total = sum(angka)
+    rata_rata = total / len(angka) if angka else 0.0
+    return {"total": total, "rata_rata": rata_rata, "jumlah": len(angka)}
+
+
+if __name__ == "__main__":
+    data = [10, 20, 30, 40, 50]
+    hasil = hitung_statistik(data)
+    print(f"Proyek {$name}: {hasil}")
+PY;
+
+        return [
+            'main.py' => $py . "\n",
+            'README.md' => "# {$name}\n\nBuka `main.py` lalu klik **Jalankan** untuk mengeksekusi script Python.\n",
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function starterNodeFiles(string $name): array
+    {
+        $js = <<<JS
+// Starter Node.js untuk proyek: {$name}
+function ringkasAngka(daftar) {
+  const total = daftar.reduce((acc, n) => acc + n, 0);
+  const rataRata = daftar.length > 0 ? total / daftar.length : 0;
+  return { total, rataRata, jumlah: daftar.length };
+}
+
+const data = [12, 18, 24, 30];
+console.log('Proyek {$name}:', ringkasAngka(data));
+JS;
+
+        return [
+            'index.js' => $js . "\n",
+            'README.md' => "# {$name}\n\nBuka `index.js` lalu klik **Jalankan** untuk mengeksekusi script Node.js.\n",
+        ];
     }
 
     /** Isi index.php awal proyek: halaman sederhana yang langsung berjalan di /site/{id}/. */
