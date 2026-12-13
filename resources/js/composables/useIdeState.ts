@@ -50,7 +50,7 @@ export interface LintDiagnostic {
   endLine?: number;
   endColumn?: number;
   severity: 'error' | 'warning';
-  source: 'phpstan' | 'php' | 'eslint' | 'stylelint' | 'htmlhint';
+  source: 'phpstan' | 'php' | 'eslint' | 'stylelint' | 'htmlhint' | 'python';
   rule: string;
   message: string;
 }
