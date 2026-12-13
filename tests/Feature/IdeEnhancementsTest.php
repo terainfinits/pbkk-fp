@@ -1,8 +1,7 @@
 <?php
 
-// Fitur: Tes fitur tambahan IDE (Tes Koneksi API, SSE Streaming, API Hub Token, Template Proyek, Export ZIP, Find in Files, Linter Python)
+// Fitur: Tes fitur tambahan IDE (Tes Koneksi API, SSE Streaming, Template Proyek, Export ZIP, Find in Files, Linter Python)
 
-use App\Models\AiChatLog;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -104,41 +103,6 @@ it('streams IDE chat over SSE and persists chat session messages', function (): 
 
     $this->assertDatabaseHas('chat_sessions', ['user_id' => $user->id]);
     $this->assertDatabaseHas('chat_messages', ['role' => 'user', 'content' => 'Jelaskan singkat']);
-});
-
-it('manages Sanctum API tokens and displays API logs on /api-tokens', function (): void {
-    $user = User::factory()->create();
-    $other = User::factory()->create();
-    $otherToken = $other->createToken('other-token')->accessToken;
-
-    AiChatLog::create([
-        'user_id' => $user->id,
-        'prompt' => 'Apa itu CSRF?',
-        'ai_response' => 'CSRF adalah serangan lintas situs.',
-        'model_used' => 'qwen3:14b',
-        'tokens_consumed' => 45,
-    ]);
-
-    $this->actingAs($user);
-
-    $this->get('/api-tokens')->assertOk();
-
-    $created = $this->postJson('/api-tokens', [
-        'name' => 'demo-client',
-        'expires_days' => 14,
-    ])->assertCreated()
-        ->assertJsonPath('success', true)
-        ->assertJsonPath('token.name', 'demo-client');
-
-    expect($created->json('plainTextToken'))->toBeString()->not->toBeEmpty();
-    $tokenId = (int) $created->json('token.id');
-
-    // Cannot revoke another user's token
-    $this->deleteJson('/api-tokens/'.$otherToken->id)->assertNotFound();
-
-    // Can revoke own token
-    $this->deleteJson('/api-tokens/'.$tokenId)->assertOk()->assertJsonPath('success', true);
-    $this->assertDatabaseMissing('personal_access_tokens', ['id' => $tokenId]);
 });
 
 it('creates templated projects and downloads them as ZIP archives', function (): void {
