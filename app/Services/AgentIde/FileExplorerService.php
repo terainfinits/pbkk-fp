@@ -149,7 +149,7 @@ class FileExplorerService
                 'name' => $file,
                 'path' => $relativeNormalized,
                 'isDir' => $isDir,
-                'extension' => pathinfo($filePath, PATHINFO_EXTENSION),
+                'extension' => $this->resolveExtension($file),
             ];
 
             $item = $isDir
@@ -170,13 +170,27 @@ class FileExplorerService
 
     private function isIgnored(string $file, string $relativeNormalized): bool
     {
+        $segments = explode('/', $relativeNormalized);
+
         foreach (self::IGNORED as $pattern) {
-            if ($file === $pattern || str_contains($relativeNormalized, $pattern)) {
+            if ($file === $pattern || in_array($pattern, $segments, true) || $relativeNormalized === $pattern) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private function resolveExtension(string $filename): string
+    {
+        if (str_starts_with($filename, '.')) {
+            $withoutLeadingDot = substr($filename, 1);
+            return str_contains($withoutLeadingDot, '.')
+                ? pathinfo($withoutLeadingDot, PATHINFO_EXTENSION)
+                : '';
+        }
+
+        return pathinfo($filename, PATHINFO_EXTENSION);
     }
 
     public function readFile(string $relativePath): ?array
@@ -187,11 +201,12 @@ class FileExplorerService
         }
 
         $content = file_get_contents($fullPath);
+        $filename = basename($fullPath);
 
         return [
             'path' => str_replace('\\', '/', $relativePath),
-            'filename' => basename($fullPath),
-            'extension' => pathinfo($fullPath, PATHINFO_EXTENSION),
+            'filename' => $filename,
+            'extension' => $this->resolveExtension($filename),
             'content' => $content,
             'size' => strlen($content),
             'lastModified' => filemtime($fullPath),
@@ -272,8 +287,8 @@ class FileExplorerService
         }
 
         // Reject empty or traversal-sounding names.
-        $cleanName = ltrim(str_replace(['/', '\\'], '', $newName), '.');
-        if ($cleanName === '') {
+        $cleanName = str_replace(['/', '\\'], '', trim($newName));
+        if ($cleanName === '' || $cleanName === '.' || $cleanName === '..') {
             return null;
         }
 
