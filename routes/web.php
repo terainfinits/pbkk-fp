@@ -9,6 +9,7 @@
 // connect with ../tests/Feature/ExampleTest.php, ../tests/Feature/IdePromptTest.php, ./harness.php
 
 use App\Http\Controllers\AgentIdeController;
+use App\Http\Controllers\ApiTokenController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\SiteController;
 use App\Http\Controllers\Api\AgentIde\ChatController;
@@ -33,6 +34,13 @@ Route::middleware('guest')->group(function () {
 
 Route::middleware('auth')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+
+    // Fitur: API chat bertoken dan log penggunaan (Manajemen token Sanctum & log UI)
+    Route::prefix('api-tokens')->name('api-tokens.')->group(function () {
+        Route::get('/', [ApiTokenController::class, 'index'])->name('index');
+        Route::post('/', [ApiTokenController::class, 'store'])->name('store');
+        Route::delete('/{token}', [ApiTokenController::class, 'destroy'])->whereNumber('token')->name('destroy');
+    });
 
     // Fitur: Manajemen proyek
     // connect with ../app/Services/AgentIde/Projects.php, ../app/Http/Controllers/AuthController.php
