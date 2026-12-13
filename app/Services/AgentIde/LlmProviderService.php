@@ -247,6 +247,208 @@ class LlmProviderService
         ];
     }
 
+    /**
+     * Probe provider connectivity and list available models when supported.
+     *
+     * @return array{
+     *     success: bool,
+     *     category: 'ok'|'auth'|'model_missing'|'network'|'provider',
+     *     httpStatus: ?int,
+     *     message: string,
+     *     models: list<string>,
+     *     latencyMs: int
+     * }
+     */
+    public function probe(string $provider, string $apiKey, ?string $model = null): array
+    {
+        $started = hrtime(true);
+        $elapsed = static fn (): int => (int) round((hrtime(true) - $started) / 1e6);
+        $norm = strtolower(trim($provider));
+        $key = trim($apiKey);
+
+        if ($norm === 'senopati' && $key === '') {
+            $key = trim((string) config('services.senopati.api_key', ''));
+        }
+
+        if ($key === '' && ! in_array($norm, ['ollama', 'ollama_cloud', 'ollama-cloud', 'ollamacloud'], true)) {
+            return [
+                'success' => false,
+                'category' => 'auth',
+                'httpStatus' => null,
+                'message' => 'API Key belum diisi.',
+                'models' => [],
+                'latencyMs' => $elapsed(),
+            ];
+        }
+
+        try {
+            $response = match ($norm) {
+                'gemini' => Http::connectTimeout(8)->timeout(15)->get(
+                    'https://generativelanguage.googleapis.com/v1beta/models?key='.urlencode($key)
+                ),
+                'claude' => Http::withHeaders([
+                    'x-api-key' => $key,
+                    'anthropic-version' => '2023-06-01',
+                ])->connectTimeout(8)->timeout(15)->get('https://api.anthropic.com/v1/models'),
+                'gpt', 'openai' => Http::withToken($key)->connectTimeout(8)->timeout(15)->get('https://api.openai.com/v1/models'),
+                'deepseek' => Http::withToken($key)->connectTimeout(8)->timeout(15)->get('https://api.deepseek.com/v1/models'),
+                'kimi', 'moonshot' => Http::withToken($key)->connectTimeout(8)->timeout(15)->get('https://api.moonshot.cn/v1/models'),
+                'ollama', 'ollama_cloud', 'ollama-cloud', 'ollamacloud' => $key !== ''
+                    ? Http::withToken($key)->connectTimeout(8)->timeout(15)->get('https://ollama.com/api/tags')
+                    : Http::connectTimeout(5)->timeout(10)->get(rtrim((string) config('chat_ai.ollama_url', 'http://localhost:11434'), '/').'/api/tags'),
+                'senopati' => Http::withToken($key)->connectTimeout(8)->timeout(15)->get($this->senopatiModelsEndpoint()),
+                default => null,
+            };
+        } catch (ConnectionException $e) {
+            return [
+                'success' => false,
+                'category' => 'network',
+                'httpStatus' => null,
+                'message' => $norm === 'senopati'
+                    ? \App\Services\SenopatiConnection::describe($e)
+                    : 'Tidak dapat terhubung ke server provider (timeout / masalah jaringan).',
+                'models' => [],
+                'latencyMs' => $elapsed(),
+            ];
+        }
+
+        if ($response === null) {
+            return [
+                'success' => false,
+                'category' => 'provider',
+                'httpStatus' => null,
+                'message' => "Provider tidak dikenal: {$provider}",
+                'models' => [],
+                'latencyMs' => $elapsed(),
+            ];
+        }
+
+        $status = $response->status();
+        if (! $response->successful()) {
+            $detail = trim($this->extractError($response));
+            $category = match (true) {
+                in_array($status, [401, 403], true) => 'auth',
+                $status === 404 => 'model_missing',
+                default => 'provider',
+            };
+            $friendly = match ($category) {
+                'auth' => "API Key ditolak oleh provider (HTTP {$status}).",
+                'model_missing' => "Endpoint atau model tidak ditemukan (HTTP {$status}).",
+                default => "Provider mengembalikan HTTP {$status}.",
+            };
+
+            return [
+                'success' => false,
+                'category' => $category,
+                'httpStatus' => $status,
+                'message' => $detail !== '' ? $friendly.' '.mb_substr($detail, 0, 180) : $friendly,
+                'models' => [],
+                'latencyMs' => $elapsed(),
+            ];
+        }
+
+        $models = $this->extractModelIds($norm, $response);
+        if ($models === [] && $norm === 'senopati') {
+            return [
+                'success' => false,
+                'category' => 'model_missing',
+                'httpStatus' => $status,
+                'message' => 'Koneksi & API Key valid, tetapi server Senopati mengembalikan daftar model kosong.',
+                'models' => [],
+                'latencyMs' => $elapsed(),
+            ];
+        }
+
+        if ($model !== null && trim($model) !== '' && $models !== [] && ! in_array(trim($model), $models, true)) {
+            return [
+                'success' => true,
+                'category' => 'model_missing',
+                'httpStatus' => $status,
+                'message' => "Terhubung (".count($models)." model tersedia), tetapi model '{$model}' tidak ada dalam daftar.",
+                'models' => array_slice($models, 0, 40),
+                'latencyMs' => $elapsed(),
+            ];
+        }
+
+        return [
+            'success' => true,
+            'category' => 'ok',
+            'httpStatus' => $status,
+            'message' => $models !== []
+                ? 'Koneksi berhasil. '.count($models).' model terdeteksi.'
+                : 'Koneksi berhasil.',
+            'models' => array_slice($models, 0, 40),
+            'latencyMs' => $elapsed(),
+        ];
+    }
+
+    private function senopatiChatEndpoint(): string
+    {
+        $baseUrl = (string) config('services.senopati.base_url', 'https://senopati.lab-alpro.com');
+
+        return (string) (config('services.senopati.endpoint') ?: rtrim($baseUrl, '/').'/llm-gateway/v1/chat/completions');
+    }
+
+    private function senopatiModelsEndpoint(): string
+    {
+        $endpoint = $this->senopatiChatEndpoint();
+        if (str_ends_with($endpoint, '/chat/completions')) {
+            return substr($endpoint, 0, -strlen('/chat/completions')).'/models';
+        }
+        $baseUrl = (string) config('services.senopati.base_url', 'https://senopati.lab-alpro.com');
+
+        return rtrim($baseUrl, '/').'/llm-gateway/v1/models';
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function extractModelIds(string $provider, Response $response): array
+    {
+        $json = $response->json();
+        if (! is_array($json)) {
+            return [];
+        }
+
+        if ($provider === 'gemini' && isset($json['models']) && is_array($json['models'])) {
+            $out = [];
+            foreach ($json['models'] as $item) {
+                $name = is_array($item) ? (string) ($item['name'] ?? '') : '';
+                if ($name !== '') {
+                    $out[] = preg_replace('/^models\//', '', $name) ?? $name;
+                }
+            }
+
+            return array_values(array_unique($out));
+        }
+
+        if (in_array($provider, ['ollama', 'ollama_cloud', 'ollama-cloud', 'ollamacloud'], true) && isset($json['models']) && is_array($json['models'])) {
+            $out = [];
+            foreach ($json['models'] as $item) {
+                $name = is_array($item) ? (string) ($item['name'] ?? $item['model'] ?? '') : '';
+                if ($name !== '') {
+                    $out[] = $name;
+                }
+            }
+
+            return array_values(array_unique($out));
+        }
+
+        if (isset($json['data']) && is_array($json['data'])) {
+            $out = [];
+            foreach ($json['data'] as $item) {
+                $id = is_array($item) ? (string) ($item['id'] ?? '') : '';
+                if ($id !== '') {
+                    $out[] = $id;
+                }
+            }
+
+            return array_values(array_unique($out));
+        }
+
+        return [];
+    }
+
     private function extractError($response): string
     {
         $json = $response->json();

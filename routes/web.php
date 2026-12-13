@@ -80,6 +80,7 @@ Route::middleware('auth')->group(function () {
             Route::get('/kernels', [KernelController::class, 'index'])->name('kernels');
             Route::post('/code/run', [KernelController::class, 'run'])->name('code.run');
             Route::post('/agent/prompt', [ChatController::class, 'prompt'])->name('agent.prompt');
+            Route::post('/agent/test-connection', [ChatController::class, 'testConnection'])->middleware('throttle:30,1')->name('agent.test');
 
             Route::prefix('compare')->name('compare.')->group(function () {
                 Route::get('/', [CompareController::class, 'index'])->name('index');

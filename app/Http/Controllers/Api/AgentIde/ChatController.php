@@ -13,6 +13,7 @@ use App\Services\AgentIde\AgentResponseFormatter;
 use App\Services\AgentIde\FallbackAgentResponder;
 use App\Services\AgentIde\LlmProviderService;
 use Closure;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -187,4 +188,25 @@ class ChatController extends Controller
             ], 500);
         }
     }
+
+    /**
+     * Test provider API key connectivity and discover available models.
+     */
+    public function testConnection(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'provider' => ['required', 'string', 'max:80'],
+            'apiKey' => ['sometimes', 'nullable', 'string', 'max:4096'],
+            'model' => ['sometimes', 'nullable', 'string', 'max:200'],
+        ]);
+
+        $result = $this->llm->probe(
+            (string) $validated['provider'],
+            (string) ($validated['apiKey'] ?? ''),
+            isset($validated['model']) ? (string) $validated['model'] : null,
+        );
+
+        return response()->json($result);
+    }
+
 }
