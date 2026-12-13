@@ -17,6 +17,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ChatController extends Controller
 {
@@ -209,4 +210,175 @@ class ChatController extends Controller
         return response()->json($result);
     }
 
+    /**
+     * Stream an IDE chat response token-by-token over Server-Sent Events (SSE).
+     */
+    public function stream(Request $request): StreamedResponse
+    {
+        set_time_limit(150);
+        $validated = $request->validate([
+            'provider' => ['sometimes', 'nullable', 'string', 'max:80'],
+            'model' => ['sometimes', 'nullable', 'string', 'max:200'],
+            'apiKey' => ['sometimes', 'nullable', 'string', 'max:4096'],
+            'prompt' => ['required', 'string', 'max:20000'],
+            'targetDirectory' => ['sometimes', 'nullable', 'string', 'max:1024'],
+            'targetFile' => ['sometimes', 'nullable', 'string', 'max:1024'],
+            'currentCode' => ['sometimes', 'nullable', 'string'],
+            'history' => ['sometimes', 'array', 'max:20'],
+            'sessionId' => ['sometimes', 'nullable', 'integer', 'min:1'],
+        ]);
+
+        $provider = (string) ($validated['provider'] ?? 'senopati');
+        $model = (string) ($validated['model'] ?? 'qwen3:14b');
+        $prompt = trim((string) $validated['prompt']);
+        $apiKey = (string) ($validated['apiKey'] ?? '');
+        $targetDirectory = (string) ($validated['targetDirectory'] ?? '');
+        $targetFile = (string) ($validated['targetFile'] ?? '');
+        $currentCode = (string) ($validated['currentCode'] ?? '');
+        $history = is_array($validated['history'] ?? null) ? $validated['history'] : [];
+        $sessionId = $validated['sessionId'] ?? null;
+
+        if ($apiKey === '' && $provider === 'senopati') {
+            $apiKey = (string) config('services.senopati.api_key', '');
+        }
+
+        $files = app(\App\Services\AgentIde\FileExplorerService::class);
+        $files->safeNewPath($targetFile);
+        if ($targetFile !== '' && ! $request->has('currentCode')) {
+            $currentCode = $files->readFile($targetFile)['content'] ?? '';
+        }
+        $files->safeNewPath($targetDirectory);
+
+        $currentSpace = app(\App\Services\AgentIde\Projects::class)->current();
+        $workspaceId = $currentSpace !== null && isset($currentSpace->id) ? (int) $currentSpace->id : null;
+        if ($sessionId) {
+            /** @var ChatSession|null $found */
+            $found = ChatSession::query()
+                ->where('user_id', $request->user()->id)
+                ->where('workspace_id', $workspaceId)
+                ->whereKey((int) $sessionId)
+                ->first();
+            abort_unless($found instanceof ChatSession, 404, 'Chat session not found.');
+            $session = $found;
+            $session->update(['provider' => $provider, 'model' => $model]);
+            $session->touch();
+        } else {
+            $session = ChatSession::create([
+                'workspace_id' => $workspaceId,
+                'user_id' => $request->user()->id,
+                'title' => Str::limit($prompt, 35, '...'),
+                'provider' => $provider,
+                'model' => $model,
+            ]);
+        }
+
+        $session->messages()->create([
+            'role' => 'user',
+            'content' => $prompt,
+        ]);
+
+        $systemContext = $this->contextBuilder->build($targetDirectory, $targetFile, $currentCode);
+
+        return response()->stream(function () use (
+            $provider,
+            $model,
+            $apiKey,
+            $systemContext,
+            $prompt,
+            $history,
+            $targetFile,
+            $targetDirectory,
+            $session,
+        ): void {
+            $emit = static function (string $event, array $data): void {
+                echo "event: {$event}\n";
+                echo 'data: '.json_encode($data, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)."\n\n";
+                if (ob_get_level() > 0) {
+                    @ob_flush();
+                }
+                flush();
+            };
+
+            $emit('meta', [
+                'sessionId' => $session->id,
+                'sessionTitle' => $session->title,
+                'provider' => $provider,
+                'model' => $model,
+            ]);
+
+            try {
+                $fullText = '';
+                $fallbackNotice = null;
+
+                if ($apiKey !== '') {
+                    $result = $this->llm->stream(
+                        $provider,
+                        $model,
+                        $apiKey,
+                        $systemContext,
+                        $prompt,
+                        static function (string $chunk) use ($emit): void {
+                            $emit('delta', ['text' => $chunk]);
+                        },
+                        $history,
+                    );
+
+                    if (! empty($result['success'])) {
+                        $fullText = (string) ($result['text'] ?? '');
+                    } elseif (empty($result['network_error'])) {
+                        $emit('error', ['message' => $result['error'] ?? 'Live API call failed']);
+
+                        return;
+                    } else {
+                        $fallbackNotice = ($result['error'] ?? 'Koneksi provider gagal.').' Jawaban generator lokal.';
+                        $fallback = $this->fallback->generate($prompt, $provider, $model, $targetFile, $targetDirectory, $fallbackNotice);
+                        $fullText = (string) ($fallback['explanation'] ?? $fallback['raw'] ?? '');
+                        foreach (mb_str_split($fullText, 48) as $piece) {
+                            $emit('delta', ['text' => $piece]);
+                        }
+                    }
+                } else {
+                    $fallbackNotice = 'Jawaban generator lokal (API key belum diisi).';
+                    $fallback = $this->fallback->generate($prompt, $provider, $model, $targetFile, $targetDirectory);
+                    $fullText = (string) ($fallback['explanation'] ?? $fallback['raw'] ?? '');
+                    foreach (mb_str_split($fullText, 48) as $piece) {
+                        $emit('delta', ['text' => $piece]);
+                    }
+                }
+
+                $formatted = $this->formatter->format($fullText, $provider, $model, $targetFile, $targetDirectory, $prompt);
+                $session->messages()->create([
+                    'role' => 'assistant',
+                    'content' => $formatted['explanation'] ?? $fullText,
+                    'metadata' => [
+                        'fallbackNotice' => $fallbackNotice,
+                        'raw' => $fullText,
+                        'files' => $formatted['files'] ?? [],
+                        'code' => $formatted['code'] ?? null,
+                        'language' => $formatted['language'] ?? null,
+                        'targetPath' => $formatted['targetPath'] ?? null,
+                    ],
+                ]);
+
+                $emit('done', [
+                    'success' => true,
+                    'sessionId' => $session->id,
+                    'sessionTitle' => $session->title,
+                    'fallbackNotice' => $fallbackNotice,
+                    'text' => $fullText,
+                    'code' => $formatted['code'] ?? null,
+                    'language' => $formatted['language'] ?? null,
+                    'targetPath' => $formatted['targetPath'] ?? null,
+                ]);
+            } catch (\Throwable $e) {
+                Log::error('IDE SSE stream error: '.$e->getMessage());
+                $emit('error', ['message' => 'Streaming gagal diproses. Silakan coba lagi.']);
+            }
+        }, 200, [
+            'Content-Type' => 'text/event-stream; charset=UTF-8',
+            'Cache-Control' => 'no-cache, no-store, must-revalidate',
+            'X-Accel-Buffering' => 'no',
+            'Connection' => 'keep-alive',
+        ]);
+    }
 }
