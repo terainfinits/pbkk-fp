@@ -19,6 +19,7 @@ export interface IdeRoutes {
   agentPrompt: string;
   agentStream?: string;
   agentTest?: string;
+  fileSearch?: string;
   projectDownload?: string;
   compare?: string;
   chats?: string;
@@ -50,6 +51,7 @@ export const defaultRoutes: IdeRoutes = {
   agentPrompt: '/ide/api/agent/prompt',
   agentStream: '/ide/api/agent/stream',
   agentTest: '/ide/api/agent/test-connection',
+  fileSearch: '/ide/api/file/search',
   projectDownload: '/ide/api/project/download',
   compare: '/ide/api/compare',
   chats: '/ide/api/chats',
@@ -234,6 +236,22 @@ export interface ProviderProbeResponse {
   error?: string;
 }
 
+export interface SearchMatch {
+  path: string;
+  line: number;
+  column: number;
+  preview: string;
+  matchLength: number;
+}
+
+export interface SearchResponse {
+  success: boolean;
+  matches: SearchMatch[];
+  filesSearched: number;
+  truncated: boolean;
+  error?: string;
+}
+
 function csrf(): string {
   if (typeof document === 'undefined') return '';
   return (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '';
@@ -348,6 +366,12 @@ export function createIdeApi(routes: IdeRoutes, project = 'ide') {
     testProviderConnection: (provider: string, apiKey: string, model?: string) =>
       post<ProviderProbeResponse>(scope(routes.agentTest || defaultRoutes.agentTest!), { provider, apiKey, model }),
     agentStreamUrl: () => scope(routes.agentStream || defaultRoutes.agentStream!),
+    searchFiles: (query: string, options?: { caseSensitive?: boolean; regex?: boolean }) =>
+      post<SearchResponse>(scope(routes.fileSearch || defaultRoutes.fileSearch!), {
+        query,
+        caseSensitive: options?.caseSensitive ?? false,
+        regex: options?.regex ?? false,
+      }),
     projectDownloadUrl: () => scope(routes.projectDownload || defaultRoutes.projectDownload!),
     // Compare mode: one prompt, several models, saved for history and stats.
     compareCreate: (prompt: string, models: { provider: string; model: string }[]) =>

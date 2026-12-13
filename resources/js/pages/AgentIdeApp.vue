@@ -199,6 +199,11 @@ function handleGlobalShortcut(e: KeyboardEvent) {
     } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g') {
         e.preventDefault();
         state.openSidebarTab('git');
+    } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        state.sidebarTab.value = 'search';
+        if (!state.isExplorerOpen.value) state.setExplorerOpen(true);
+        window.dispatchEvent(new Event('ide:focus-search'));
     } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         state.toggleChat();
