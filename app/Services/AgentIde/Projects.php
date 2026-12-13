@@ -13,12 +13,19 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use SplFileInfo;
+use ZipArchive;
 
 class Projects
 {
     private const ROLE_OWNER = 'owner';
     private const ROLE_MEMBER = 'member';
     private const ALLOWED_TEMPLATES = ['php', 'html', 'python', 'node'];
+    private const EXPORT_IGNORED_DIRS = ['.git', 'vendor', 'node_modules', '.gemini', 'storage'];
+    private const MAX_EXPORT_FILES = 2000;
+    private const MAX_EXPORT_BYTES = 52428800;
 
     public function __construct(private Repository $repo) {}
 
@@ -252,6 +259,84 @@ class Projects
         });
 
         return response()->json(['success' => true, 'id' => (string) $id, 'name' => $name, 'template' => $template]);
+    }
+
+    /** Unduh isi proyek (atau folder IDE standar) sebagai arsip .zip. */
+    public function download()
+    {
+        abort_unless(class_exists(ZipArchive::class), 500, 'Ekstensi PHP zip tidak tersedia di server.');
+
+        $routeWorkspace = request()->route('workspace');
+        if ($routeWorkspace !== null) {
+            abort_unless(ctype_digit((string) $routeWorkspace), 404);
+            $space = $this->accessibleWorkspace($routeWorkspace);
+            abort_unless($space, 404);
+            $dir = realpath($space->path);
+            $label = $space->name;
+        } else {
+            $space = $this->current();
+            if ($space) {
+                $dir = realpath($space->path);
+                $label = $space->name;
+            } else {
+                $folder = base_path('folder-generated');
+                File::ensureDirectoryExists($folder);
+                $dir = realpath($folder);
+                $label = 'folder-generated';
+            }
+        }
+
+        abort_unless($dir && is_dir($dir), 404, 'Folder proyek tidak ditemukan.');
+
+        $exportDir = storage_path('framework/cache/ide-exports');
+        File::ensureDirectoryExists($exportDir);
+        $zipPath = $exportDir . DIRECTORY_SEPARATOR . 'export-' . bin2hex(random_bytes(8)) . '.zip';
+
+        $zip = new ZipArchive();
+        abort_unless($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) === true, 500, 'Gagal membuat arsip ZIP.');
+
+        $filesAdded = 0;
+        $totalBytes = 0;
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($dir, RecursiveDirectoryIterator::SKIP_DOTS),
+        );
+
+        /** @var SplFileInfo $item */
+        foreach ($iterator as $item) {
+            if ($item->isLink() || ! $item->isFile()) {
+                continue;
+            }
+            $full = $item->getRealPath();
+            if (! $full || ! str_starts_with($full, $dir . DIRECTORY_SEPARATOR)) {
+                continue;
+            }
+            $relative = str_replace('\\', '/', substr($full, strlen($dir) + 1));
+            $segments = explode('/', $relative);
+            if (array_intersect($segments, self::EXPORT_IGNORED_DIRS) !== []) {
+                continue;
+            }
+
+            $size = (int) $item->getSize();
+            if ($filesAdded >= self::MAX_EXPORT_FILES || ($totalBytes + $size) > self::MAX_EXPORT_BYTES) {
+                break;
+            }
+
+            $zip->addFile($full, $relative);
+            $filesAdded++;
+            $totalBytes += $size;
+        }
+
+        if ($filesAdded === 0) {
+            $zip->addFromString('README.txt', "Proyek {$label} masih kosong.\n");
+        }
+        $zip->close();
+
+        $filename = (Str::slug($label, '-') ?: 'proyek') . '.zip';
+
+        return response()->download($zipPath, $filename, [
+            'Content-Type' => 'application/zip',
+            'Cache-Control' => 'no-store, no-cache, must-revalidate',
+        ])->deleteFileAfterSend(true);
     }
 
     /**

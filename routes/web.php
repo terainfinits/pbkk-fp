@@ -52,6 +52,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/{workspace}/members', [\App\Services\AgentIde\Projects::class, 'members'])->name('members');
         Route::post('/{workspace}/members', [\App\Services\AgentIde\Projects::class, 'share'])->name('members.store');
         Route::delete('/{workspace}/members/{user}', [\App\Services\AgentIde\Projects::class, 'unshare'])->name('members.destroy');
+        Route::get('/{workspace}/download', [\App\Services\AgentIde\Projects::class, 'download'])->name('download');
     });
 
     // Fitur: Situs proyek
@@ -76,6 +77,7 @@ Route::middleware('auth')->group(function () {
             Route::post('/file/delete', [FileController::class, 'delete'])->name('file.delete');
             Route::post('/file/rename', [FileController::class, 'rename'])->name('file.rename');
             Route::post('/file/upload', [FileController::class, 'upload'])->name('file.upload');
+            Route::get('/project/download', [\App\Services\AgentIde\Projects::class, 'download'])->name('project.download');
 
             Route::get('/kernels', [KernelController::class, 'index'])->name('kernels');
             Route::post('/code/run', [KernelController::class, 'run'])->name('code.run');
