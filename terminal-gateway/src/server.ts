@@ -2,21 +2,42 @@ import "dotenv/config";
 
 import http from "node:http";
 import { setupWebSocket } from "./websocket.js";
-import { cleanupOrphanedTerminals } from "./docker.js";
+import {
+    cleanupOrphanedTerminals,
+    isDockerAvailable,
+    isDockerUnavailableError,
+} from "./docker.js";
 
 const host = process.env.TERMINAL_HOST ?? "127.0.0.1";
 const port = Number(process.env.PORT ?? 8081);
 
 async function startServer() {
-    await cleanupOrphanedTerminals();
+    try {
+        await cleanupOrphanedTerminals();
+    } catch (error) {
+        if (isDockerUnavailableError(error)) {
+            console.warn(
+                "Docker daemon is not reachable at startup; terminal gateway will stay up in degraded mode until Docker is available.",
+            );
+        } else {
+            console.warn("Orphaned terminal cleanup skipped:", error);
+        }
+    }
 
-    const server = http.createServer((req, res) => {
+    const server = http.createServer(async (req, res) => {
         if (req.url === "/health") {
+            const dockerReady = await isDockerAvailable();
+
             res.writeHead(200, {
                 "Content-Type": "application/json",
             });
 
-            res.end(JSON.stringify({ status: "ok" }));
+            res.end(
+                JSON.stringify({
+                    status: dockerReady ? "ok" : "degraded",
+                    docker: dockerReady,
+                }),
+            );
             return;
         }
 
