@@ -239,6 +239,13 @@ onBeforeUnmount(() => {
           <button title="Unggah File" class="w-6 h-6 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center justify-center transition" @click="openUpload">
             <i class="fa-solid fa-upload text-xs"></i>
           </button>
+          <a
+            :href="api.projectDownloadUrl()"
+            title="Unduh proyek sebagai ZIP"
+            class="w-6 h-6 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center justify-center transition"
+          >
+            <i class="fa-solid fa-file-zipper text-xs"></i>
+          </a>
           <button title="Muat Ulang" class="w-6 h-6 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center justify-center transition" @click="loadTree">
             <i class="fa-solid fa-rotate text-xs"></i>
           </button>

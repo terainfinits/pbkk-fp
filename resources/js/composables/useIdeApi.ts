@@ -19,6 +19,7 @@ export interface IdeRoutes {
   agentPrompt: string;
   agentStream?: string;
   agentTest?: string;
+  projectDownload?: string;
   compare?: string;
   chats?: string;
   terminalExecute: string;
@@ -49,6 +50,7 @@ export const defaultRoutes: IdeRoutes = {
   agentPrompt: '/ide/api/agent/prompt',
   agentStream: '/ide/api/agent/stream',
   agentTest: '/ide/api/agent/test-connection',
+  projectDownload: '/ide/api/project/download',
   compare: '/ide/api/compare',
   chats: '/ide/api/chats',
   terminalExecute: '/ide/api/terminal/execute',
@@ -346,6 +348,7 @@ export function createIdeApi(routes: IdeRoutes, project = 'ide') {
     testProviderConnection: (provider: string, apiKey: string, model?: string) =>
       post<ProviderProbeResponse>(scope(routes.agentTest || defaultRoutes.agentTest!), { provider, apiKey, model }),
     agentStreamUrl: () => scope(routes.agentStream || defaultRoutes.agentStream!),
+    projectDownloadUrl: () => scope(routes.projectDownload || defaultRoutes.projectDownload!),
     // Compare mode: one prompt, several models, saved for history and stats.
     compareCreate: (prompt: string, models: { provider: string; model: string }[]) =>
       post<Ok<{ comparison?: Comparison }>>(scope(compareBase), { prompt, models }),

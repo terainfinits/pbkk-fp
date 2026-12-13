@@ -184,6 +184,10 @@ async function confirmDelete() {
 
 const ideUrl = (p: Project) => `/ide?project=${encodeURIComponent(p.id)}`;
 const siteUrl = (p: Project) => `/site/${encodeURIComponent(p.id)}/`;
+const downloadUrl = (p: Project) =>
+    p.id === 'ide'
+        ? '/ide/api/project/download?project=ide'
+        : `/projects/${encodeURIComponent(String(p.workspace ?? p.id))}/download`;
 </script>
 
 <template>
@@ -352,6 +356,13 @@ const siteUrl = (p: Project) => `/site/${encodeURIComponent(p.id)}/`;
                                         ></i>
                                         Buka situs
                                     </a>
+                                    <a
+                                        :href="downloadUrl(p)"
+                                        title="Unduh proyek sebagai ZIP"
+                                        class="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 transition hover:bg-slate-800"
+                                    >
+                                        <i class="fa-solid fa-file-zipper"></i>
+                                    </a>
                                     <template
                                         v-if="
                                             p.role === 'owner' &&
@@ -440,6 +451,13 @@ const siteUrl = (p: Project) => `/site/${encodeURIComponent(p.id)}/`;
                                             class="fa-solid fa-globe text-emerald-400"
                                         ></i>
                                         Buka situs
+                                    </a>
+                                    <a
+                                        :href="downloadUrl(p)"
+                                        title="Unduh proyek sebagai ZIP"
+                                        class="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-300 transition hover:bg-slate-800"
+                                    >
+                                        <i class="fa-solid fa-file-zipper"></i>
                                     </a>
                                 </div>
                             </div>
