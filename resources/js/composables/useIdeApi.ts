@@ -17,6 +17,7 @@ export interface IdeRoutes {
   kernels: string;
   codeRun: string;
   agentPrompt: string;
+  agentTest?: string;
   compare?: string;
   chats?: string;
   terminalExecute: string;
@@ -45,6 +46,7 @@ export const defaultRoutes: IdeRoutes = {
   kernels: '/ide/api/kernels',
   codeRun: '/ide/api/code/run',
   agentPrompt: '/ide/api/agent/prompt',
+  agentTest: '/ide/api/agent/test-connection',
   compare: '/ide/api/compare',
   chats: '/ide/api/chats',
   terminalExecute: '/ide/api/terminal/execute',
@@ -218,6 +220,16 @@ export interface LintResponse {
   error?: string;
 }
 
+export interface ProviderProbeResponse {
+  success: boolean;
+  category: 'ok' | 'auth' | 'model_missing' | 'network' | 'provider';
+  httpStatus: number | null;
+  message: string;
+  models: string[];
+  latencyMs: number;
+  error?: string;
+}
+
 function csrf(): string {
   if (typeof document === 'undefined') return '';
   return (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '';
@@ -329,6 +341,8 @@ export function createIdeApi(routes: IdeRoutes, project = 'ide') {
       currentCode: string;
       sessionId?: number | null;
     }) => post(scope(routes.agentPrompt), payload),
+    testProviderConnection: (provider: string, apiKey: string, model?: string) =>
+      post<ProviderProbeResponse>(scope(routes.agentTest || defaultRoutes.agentTest!), { provider, apiKey, model }),
     // Compare mode: one prompt, several models, saved for history and stats.
     compareCreate: (prompt: string, models: { provider: string; model: string }[]) =>
       post<Ok<{ comparison?: Comparison }>>(scope(compareBase), { prompt, models }),
