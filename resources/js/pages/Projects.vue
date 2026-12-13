@@ -198,6 +198,14 @@ const siteUrl = (p: Project) => `/site/${encodeURIComponent(p.id)}/`;
                     >
                 </div>
                 <div class="flex items-center gap-2">
+      <a
+        href="/api-tokens"
+        title="Kelola token Sanctum dan log Chat API"
+        class="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800"
+      >
+        <i class="fa-solid fa-shield-halved text-indigo-400"></i>
+        <span>API Hub</span>
+      </a>
       <button
         type="button"
         :title="isLight ? 'Pakai mode gelap' : 'Pakai mode terang'"

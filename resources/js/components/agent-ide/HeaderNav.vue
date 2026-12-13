@@ -126,6 +126,15 @@ const siteUrl = computed(() =>
       </label>
 
       <a
+        href="/api-tokens"
+        title="Kelola token Sanctum dan log Chat API"
+        class="flex items-center gap-1.5 text-xs px-2 py-1 rounded-md text-slate-400 hover:bg-slate-800/80 hover:text-slate-100 transition shrink-0"
+      >
+        <i class="fa-solid fa-shield-halved text-[11px]"></i>
+        <span class="hidden xl:inline">API Hub</span>
+      </a>
+
+      <a
         v-if="siteUrl"
         :href="siteUrl"
         target="_blank"
