@@ -8,18 +8,20 @@ export type AgentStartOptions = {
     apiKey: string;
 };
 
-/** normal = the coding agent; compare = one prompt sent to several models. */
-export type ChatMode = 'normal' | 'compare';
+/** normal = the coding agent; stream = live SSE chat; compare = one prompt sent to several models. */
+export type ChatMode = 'normal' | 'stream' | 'compare';
 
 const props = defineProps<{
     blockedReason: string;
     startAgent: (text: string, options: AgentStartOptions) => Promise<boolean>;
+    startStream?: (text: string, options: AgentStartOptions) => Promise<boolean>;
     mode: ChatMode;
 }>();
 const emit = defineEmits<{ 'update:mode': [mode: ChatMode] }>();
 
 const modes: { id: ChatMode; label: string; icon: string; title: string }[] = [
     { id: 'normal', label: 'Normal', icon: 'fa-wand-magic-sparkles', title: 'Coding agent dengan satu model' },
+    { id: 'stream', label: 'Chat', icon: 'fa-bolt', title: 'Chat streaming real-time (SSE)' },
     { id: 'compare', label: 'Bandingkan', icon: 'fa-code-compare', title: 'Kirim satu prompt ke beberapa model' },
 ];
 
@@ -39,6 +41,21 @@ const currentProviderConfig = computed(
     () =>
         providers.find((p) => p.id === selectedProvider.value) ?? providers[0],
 );
+
+const availableModels = computed(() => {
+    void keyRevision.value;
+    const preset = currentProviderConfig.value.models;
+    try {
+        const raw = localStorage.getItem('agent_models_' + selectedProvider.value);
+        if (!raw) return preset;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed) || parsed.length === 0) return preset;
+        const discovered = parsed.filter((m): m is string => typeof m === 'string' && m.trim() !== '');
+        return Array.from(new Set([...preset, ...discovered]));
+    } catch {
+        return preset;
+    }
+});
 
 const storedApiKey = computed(() => {
     void keyRevision.value;
@@ -133,7 +150,18 @@ defineExpose({ selectModel });
 
 async function submit() {
     const text = prompt.value;
-    if (props.blockedReason || missingApiKey.value || !text.trim()) return;
+    if (!text.trim()) return;
+    if (props.mode === 'stream') {
+        if (!props.startStream) return;
+        const ok = await props.startStream(text, {
+            provider: selectedProvider.value,
+            model: effectiveModel.value,
+            apiKey: storedApiKey.value,
+        });
+        if (ok && prompt.value === text) prompt.value = '';
+        return;
+    }
+    if (props.blockedReason || missingApiKey.value) return;
     const ok = await props.startAgent(text, {
         provider: selectedProvider.value,
         model: effectiveModel.value,
@@ -156,12 +184,24 @@ async function submit() {
                 >
                     <i
                         class="fa-solid text-[10px]"
-                        :class="mode === 'compare' ? 'fa-code-compare' : 'fa-wand-magic-sparkles'"
+                        :class="
+                            mode === 'compare'
+                                ? 'fa-code-compare'
+                                : mode === 'stream'
+                                  ? 'fa-bolt'
+                                  : 'fa-wand-magic-sparkles'
+                        "
                         aria-hidden="true"
                     ></i>
                 </span>
                 <h2 class="truncate text-xs font-semibold tracking-wide text-slate-200">
-                    {{ mode === 'compare' ? 'Bandingkan Model' : 'Coding Agent' }}
+                    {{
+                        mode === 'compare'
+                            ? 'Bandingkan Model'
+                            : mode === 'stream'
+                              ? 'Chat Streaming'
+                              : 'Coding Agent'
+                    }}
                 </h2>
             </div>
             <div class="flex shrink-0 items-center gap-1.5">
@@ -205,13 +245,16 @@ async function submit() {
         <div v-show="mode === 'normal'" class="flex min-h-0 flex-1 flex-col">
             <slot name="agent" />
         </div>
+        <div v-show="mode === 'stream'" class="flex min-h-0 flex-1 flex-col">
+            <slot name="stream" />
+        </div>
         <div v-show="mode === 'compare'" class="flex min-h-0 flex-1 flex-col">
             <slot name="compare" />
         </div>
 
         <!-- Prompt input + Provider & Model Selector -->
         <form
-            v-show="mode === 'normal'"
+            v-show="mode === 'normal' || mode === 'stream'"
             class="space-y-2 border-t border-slate-800 bg-[#090d16] p-2.5"
             @submit.prevent="submit"
         >
@@ -238,7 +281,7 @@ async function submit() {
                     class="min-w-0 flex-1 rounded-lg border border-slate-700/90 bg-[#0e1424] px-2 py-1 font-mono text-[11px] text-indigo-200 outline-none focus:border-indigo-500"
                 >
                     <option
-                        v-for="m in currentProviderConfig.models"
+                        v-for="m in availableModels"
                         :key="m"
                         :value="m"
                     >
@@ -295,7 +338,7 @@ async function submit() {
             </div>
 
             <p
-                v-if="blockedReason"
+                v-if="mode === 'normal' && blockedReason"
                 id="prompt-blocked"
                 role="status"
                 class="flex items-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-950/30 px-2.5 py-1.5 text-[11px] leading-snug text-amber-300"
@@ -335,7 +378,7 @@ async function submit() {
                                   : 'Kirim instruksi ke agent')
                         "
                         :disabled="
-                            !!blockedReason || missingApiKey || !prompt.trim()
+                            (mode === 'normal' && (!!blockedReason || missingApiKey)) || !prompt.trim()
                         "
                         class="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1 text-[11px] font-medium text-white shadow-sm shadow-indigo-500/20 transition hover:bg-indigo-500 disabled:opacity-40 disabled:hover:bg-indigo-600"
                     >
