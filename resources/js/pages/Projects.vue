@@ -62,14 +62,24 @@ async function api<T = any>(
 }
 
 // --- Buat proyek ---
+const templates = [
+    { id: 'php', label: 'PHP Starter', icon: 'fa-brands fa-php' },
+    { id: 'html', label: 'HTML / CSS / JS', icon: 'fa-brands fa-html5' },
+    { id: 'python', label: 'Python', icon: 'fa-brands fa-python' },
+    { id: 'node', label: 'Node.js', icon: 'fa-brands fa-node-js' },
+] as const;
 const newName = ref('');
+const selectedTemplate = ref<'php' | 'html' | 'python' | 'node'>('php');
 const creating = ref(false);
 const createError = ref('');
 async function createProject() {
     creating.value = true;
     createError.value = '';
     try {
-        await api('/projects', 'POST', { name: newName.value });
+        await api('/projects', 'POST', {
+            name: newName.value,
+            template: selectedTemplate.value,
+        });
         newName.value = '';
         await router.reload();
     } catch (e) {
@@ -237,24 +247,44 @@ const siteUrl = (p: Project) => `/site/${encodeURIComponent(p.id)}/`;
             </p>
 
             <form
-                class="mt-8 flex max-w-xl gap-3"
+                class="mt-8 max-w-2xl space-y-3"
                 @submit.prevent="createProject"
             >
-                <input
-                    v-model="newName"
-                    type="text"
-                    maxlength="60"
-                    required
-                    placeholder="Nama proyek baru…"
-                    class="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-indigo-400"
-                />
-                <button
-                    type="submit"
-                    :disabled="creating"
-                    class="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-wait disabled:opacity-60"
-                >
-                    {{ creating ? 'Membuat…' : 'Buat Proyek' }}
-                </button>
+                <div class="flex gap-3">
+                    <input
+                        v-model="newName"
+                        type="text"
+                        maxlength="60"
+                        required
+                        placeholder="Nama proyek baru…"
+                        class="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2.5 text-sm text-white outline-none focus:border-indigo-400"
+                    />
+                    <button
+                        type="submit"
+                        :disabled="creating"
+                        class="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-wait disabled:opacity-60"
+                    >
+                        {{ creating ? 'Membuat…' : 'Buat Proyek' }}
+                    </button>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                    <span class="text-slate-500">Template:</span>
+                    <button
+                        v-for="tpl in templates"
+                        :key="tpl.id"
+                        type="button"
+                        class="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 transition"
+                        :class="
+                            selectedTemplate === tpl.id
+                                ? 'border-indigo-500 bg-indigo-600/20 text-indigo-200 font-semibold'
+                                : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200'
+                        "
+                        @click="selectedTemplate = tpl.id"
+                    >
+                        <i :class="tpl.icon"></i>
+                        <span>{{ tpl.label }}</span>
+                    </button>
+                </div>
             </form>
             <p v-if="createError" class="mt-2 max-w-xl text-sm text-red-400">
                 {{ createError }}
