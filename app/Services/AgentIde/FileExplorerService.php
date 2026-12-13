@@ -118,6 +118,115 @@ class FileExplorerService
         ];
     }
 
+    /**
+     * Search plain text or regex across workspace files safely.
+     *
+     * @return array{
+     *     matches: list<array{path: string, line: int, column: int, preview: string, matchLength: int}>,
+     *     filesSearched: int,
+     *     truncated: bool
+     * }
+     */
+    public function search(string $query, bool $caseSensitive = false, bool $regex = false): array
+    {
+        $root = realpath($this->basePath());
+        if (! $root || ! is_dir($root) || trim($query) === '') {
+            return ['matches' => [], 'filesSearched' => 0, 'truncated' => false];
+        }
+
+        $pattern = null;
+        if ($regex) {
+            $delim = '/';
+            $escaped = str_replace($delim, '\\'.$delim, $query);
+            $pattern = $delim.$escaped.$delim.'u'.($caseSensitive ? '' : 'i');
+            if (@preg_match($pattern, '') === false) {
+                abort(422, 'Pola regex tidak valid.');
+            }
+        }
+
+        $matches = [];
+        $filesSearched = 0;
+        $truncated = false;
+        $maxMatches = 200;
+        $maxFiles = 300;
+        $maxFileBytes = 524288;
+
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($root, \RecursiveDirectoryIterator::SKIP_DOTS),
+        );
+
+        /** @var \SplFileInfo $item */
+        foreach ($iterator as $item) {
+            if ($filesSearched >= $maxFiles || count($matches) >= $maxMatches) {
+                $truncated = true;
+                break;
+            }
+            if ($item->isLink() || ! $item->isFile()) {
+                continue;
+            }
+            $full = $item->getRealPath();
+            if (! $full || ! str_starts_with($full, $root.DIRECTORY_SEPARATOR)) {
+                continue;
+            }
+            $relative = str_replace('\\', '/', substr($full, strlen($root) + 1));
+            $segments = explode('/', $relative);
+            if (array_intersect($segments, self::IGNORED) !== []) {
+                continue;
+            }
+            if ((int) $item->getSize() > $maxFileBytes) {
+                continue;
+            }
+
+            $raw = @file_get_contents($full);
+            if ($raw === false || str_contains($raw, "\0")) {
+                continue;
+            }
+
+            $filesSearched++;
+            $lines = preg_split("/\r\n|\n|\r/", $raw) ?: [];
+            foreach ($lines as $idx => $lineText) {
+                if (count($matches) >= $maxMatches) {
+                    $truncated = true;
+                    break 2;
+                }
+
+                $col = null;
+                $len = mb_strlen($query);
+                if ($pattern !== null) {
+                    if (preg_match($pattern, $lineText, $m, PREG_OFFSET_CAPTURE) === 1) {
+                        $byteOffset = (int) $m[0][1];
+                        $col = mb_strlen(substr($lineText, 0, $byteOffset)) + 1;
+                        $len = max(1, mb_strlen((string) $m[0][0]));
+                    }
+                } else {
+                    $pos = $caseSensitive
+                        ? mb_strpos($lineText, $query)
+                        : mb_stripos($lineText, $query);
+                    if ($pos !== false) {
+                        $col = $pos + 1;
+                    }
+                }
+
+                if ($col !== null) {
+                    $trimmedLine = trim($lineText);
+                    $matches[] = [
+                        'path' => $relative,
+                        'line' => $idx + 1,
+                        'column' => $col,
+                        'preview' => mb_strlen($trimmedLine) > 160 ? mb_substr($trimmedLine, 0, 160).'…' : $trimmedLine,
+                        'matchLength' => $len,
+                    ];
+                }
+            }
+        }
+
+        return [
+            'matches' => $matches,
+            'filesSearched' => $filesSearched,
+            'truncated' => $truncated,
+        ];
+    }
+
     private function scanDirectory(string $dir, string $basePath, int $depth = 0): array
     {
         if ($depth > self::MAX_TREE_DEPTH || !is_dir($dir)) {
