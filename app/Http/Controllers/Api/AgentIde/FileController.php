@@ -143,6 +143,23 @@ class FileController extends Controller
         ]);
     }
 
+    public function search(Request $request)
+    {
+        $validated = $request->validate([
+            'query' => ['required', 'string', 'min:1', 'max:200'],
+            'caseSensitive' => ['sometimes', 'boolean'],
+            'regex' => ['sometimes', 'boolean'],
+        ]);
+
+        $result = $this->files->search(
+            (string) $validated['query'],
+            (bool) ($validated['caseSensitive'] ?? false),
+            (bool) ($validated['regex'] ?? false),
+        );
+
+        return response()->json(['success' => true] + $result);
+    }
+
     public function preview(Request $request, string $project, string $path)
     {
         $request->query->set('project', $project);

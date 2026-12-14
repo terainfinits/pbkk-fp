@@ -247,6 +247,511 @@ class LlmProviderService
         ];
     }
 
+    /**
+     * Probe provider connectivity and list available models when supported.
+     *
+     * @return array{
+     *     success: bool,
+     *     category: 'ok'|'auth'|'model_missing'|'network'|'provider',
+     *     httpStatus: ?int,
+     *     message: string,
+     *     models: list<string>,
+     *     latencyMs: int
+     * }
+     */
+    public function probe(string $provider, string $apiKey, ?string $model = null): array
+    {
+        $started = hrtime(true);
+        $elapsed = static fn (): int => (int) round((hrtime(true) - $started) / 1e6);
+        $norm = strtolower(trim($provider));
+        $key = trim($apiKey);
+
+        if ($norm === 'senopati' && $key === '') {
+            $key = trim((string) config('services.senopati.api_key', ''));
+        }
+
+        if ($key === '' && ! in_array($norm, ['ollama', 'ollama_cloud', 'ollama-cloud', 'ollamacloud'], true)) {
+            return [
+                'success' => false,
+                'category' => 'auth',
+                'httpStatus' => null,
+                'message' => 'API Key belum diisi.',
+                'models' => [],
+                'latencyMs' => $elapsed(),
+            ];
+        }
+
+        try {
+            $response = match ($norm) {
+                'gemini' => Http::connectTimeout(8)->timeout(15)->get(
+                    'https://generativelanguage.googleapis.com/v1beta/models?key='.urlencode($key)
+                ),
+                'claude' => Http::withHeaders([
+                    'x-api-key' => $key,
+                    'anthropic-version' => '2023-06-01',
+                ])->connectTimeout(8)->timeout(15)->get('https://api.anthropic.com/v1/models'),
+                'gpt', 'openai' => Http::withToken($key)->connectTimeout(8)->timeout(15)->get('https://api.openai.com/v1/models'),
+                'deepseek' => Http::withToken($key)->connectTimeout(8)->timeout(15)->get('https://api.deepseek.com/v1/models'),
+                'kimi', 'moonshot' => Http::withToken($key)->connectTimeout(8)->timeout(15)->get('https://api.moonshot.cn/v1/models'),
+                'ollama', 'ollama_cloud', 'ollama-cloud', 'ollamacloud' => $key !== ''
+                    ? Http::withToken($key)->connectTimeout(8)->timeout(15)->get('https://ollama.com/api/tags')
+                    : Http::connectTimeout(5)->timeout(10)->get(rtrim((string) config('chat_ai.ollama_url', 'http://localhost:11434'), '/').'/api/tags'),
+                'senopati' => Http::withToken($key)->connectTimeout(8)->timeout(15)->get($this->senopatiModelsEndpoint()),
+                default => null,
+            };
+        } catch (ConnectionException $e) {
+            return [
+                'success' => false,
+                'category' => 'network',
+                'httpStatus' => null,
+                'message' => $norm === 'senopati'
+                    ? \App\Services\SenopatiConnection::describe($e)
+                    : 'Tidak dapat terhubung ke server provider (timeout / masalah jaringan).',
+                'models' => [],
+                'latencyMs' => $elapsed(),
+            ];
+        }
+
+        if ($response === null) {
+            return [
+                'success' => false,
+                'category' => 'provider',
+                'httpStatus' => null,
+                'message' => "Provider tidak dikenal: {$provider}",
+                'models' => [],
+                'latencyMs' => $elapsed(),
+            ];
+        }
+
+        $status = $response->status();
+        if (! $response->successful()) {
+            $detail = trim($this->extractError($response));
+            $category = match (true) {
+                in_array($status, [401, 403], true) => 'auth',
+                $status === 404 => 'model_missing',
+                default => 'provider',
+            };
+            $friendly = match ($category) {
+                'auth' => "API Key ditolak oleh provider (HTTP {$status}).",
+                'model_missing' => "Endpoint atau model tidak ditemukan (HTTP {$status}).",
+                default => "Provider mengembalikan HTTP {$status}.",
+            };
+
+            return [
+                'success' => false,
+                'category' => $category,
+                'httpStatus' => $status,
+                'message' => $detail !== '' ? $friendly.' '.mb_substr($detail, 0, 180) : $friendly,
+                'models' => [],
+                'latencyMs' => $elapsed(),
+            ];
+        }
+
+        $models = $this->extractModelIds($norm, $response);
+        if ($models === [] && $norm === 'senopati') {
+            return [
+                'success' => false,
+                'category' => 'model_missing',
+                'httpStatus' => $status,
+                'message' => 'Koneksi & API Key valid, tetapi server Senopati mengembalikan daftar model kosong.',
+                'models' => [],
+                'latencyMs' => $elapsed(),
+            ];
+        }
+
+        if ($model !== null && trim($model) !== '' && $models !== [] && ! in_array(trim($model), $models, true)) {
+            return [
+                'success' => true,
+                'category' => 'model_missing',
+                'httpStatus' => $status,
+                'message' => "Terhubung (".count($models)." model tersedia), tetapi model '{$model}' tidak ada dalam daftar.",
+                'models' => array_slice($models, 0, 40),
+                'latencyMs' => $elapsed(),
+            ];
+        }
+
+        return [
+            'success' => true,
+            'category' => 'ok',
+            'httpStatus' => $status,
+            'message' => $models !== []
+                ? 'Koneksi berhasil. '.count($models).' model terdeteksi.'
+                : 'Koneksi berhasil.',
+            'models' => array_slice($models, 0, 40),
+            'latencyMs' => $elapsed(),
+        ];
+    }
+
+    /**
+     * Stream tokens from the selected provider via `$onDelta(string $chunk)`.
+     * Falls back seamlessly if the upstream response is standard JSON.
+     *
+     * @param  callable(string): void  $onDelta
+     * @return array{success: bool, text?: string, usage?: array{input: ?int, output: ?int}, error?: string, network_error?: bool}
+     */
+    public function stream(
+        string $provider,
+        string $model,
+        string $apiKey,
+        string $systemContext,
+        string $prompt,
+        callable $onDelta,
+        array $history = [],
+        ?float $temperature = null,
+    ): array {
+        $norm = strtolower(trim($provider));
+        $messages = $this->buildMessages($systemContext, $prompt, $history);
+
+        try {
+            return match ($norm) {
+                'gpt', 'openai', 'deepseek', 'moonshot', 'kimi', 'senopati' => $this->streamOpenAiCompatible($norm, $model, $apiKey, $messages, $onDelta, $temperature),
+                'ollama', 'ollama_cloud', 'ollama-cloud', 'ollamacloud' => $this->streamOllama($model, $apiKey, $messages, $onDelta, $temperature),
+                'gemini' => $this->streamGemini($model, $apiKey, $systemContext, $prompt, $onDelta, $temperature),
+                default => $this->dispatchAndEmit($provider, $model, $apiKey, $systemContext, $prompt, $onDelta, $history, $temperature),
+            };
+        } catch (ConnectionException $e) {
+            return [
+                'success' => false,
+                'network_error' => true,
+                'error' => $norm === 'senopati'
+                    ? \App\Services\SenopatiConnection::describe($e)
+                    : 'Gagal terhubung ke server provider.',
+            ];
+        }
+    }
+
+    /**
+     * @param  callable(string): void  $onDelta
+     * @return array{success: bool, text?: string, usage?: array{input: ?int, output: ?int}, error?: string, network_error?: bool}
+     */
+    private function dispatchAndEmit(
+        string $provider,
+        string $model,
+        string $apiKey,
+        string $systemContext,
+        string $prompt,
+        callable $onDelta,
+        array $history,
+        ?float $temperature,
+    ): array {
+        $result = $this->dispatch($provider, $model, $apiKey, $systemContext, $prompt, $history, $temperature);
+        if (! empty($result['success']) && isset($result['text']) && $result['text'] !== '') {
+            $onDelta($result['text']);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  list<array{role: string, content: string}>  $messages
+     * @param  callable(string): void  $onDelta
+     * @return array{success: bool, text?: string, usage?: array{input: ?int, output: ?int}, error?: string, network_error?: bool}
+     */
+    private function streamOpenAiCompatible(
+        string $provider,
+        string $model,
+        string $apiKey,
+        array $messages,
+        callable $onDelta,
+        ?float $temperature,
+    ): array {
+        [$endpoint, $defaultModel] = match ($provider) {
+            'deepseek' => ['https://api.deepseek.com/v1/chat/completions', 'deepseek-chat'],
+            'moonshot', 'kimi' => ['https://api.moonshot.cn/v1/chat/completions', 'moonshot-v1-8k'],
+            'senopati' => [$this->senopatiChatEndpoint(), 'qwen3:14b'],
+            default => ['https://api.openai.com/v1/chat/completions', 'gpt-4o-mini'],
+        };
+
+        $effectiveModel = $model ?: $defaultModel;
+        $payload = [
+            'model' => $effectiveModel,
+            'messages' => $messages,
+            'stream' => true,
+        ];
+        if ($temperature !== null && ($provider !== 'gpt' && $provider !== 'openai' || ! preg_match('/^(o\d|gpt-5)/i', $effectiveModel))) {
+            $payload['temperature'] = $temperature;
+        }
+
+        $response = Http::withHeaders([
+            'Authorization' => 'Bearer '.$apiKey,
+            'Content-Type' => 'application/json',
+            'Accept' => 'text/event-stream, application/json',
+        ])->connectTimeout(10)->timeout(120)->withOptions(['stream' => true])->post($endpoint, $payload);
+
+        if (! $response->successful()) {
+            return ['success' => false, 'error' => ucfirst($provider)." API Error ({$response->status()}): ".$this->extractError($response)];
+        }
+
+        $contentType = strtolower((string) $response->header('Content-Type'));
+        if (str_contains($contentType, 'application/json') && ! str_contains($contentType, 'event-stream')) {
+            $text = (string) $response->json('choices.0.message.content', '');
+            if ($text !== '') {
+                $onDelta($text);
+
+                return ['success' => true, 'text' => $text, 'usage' => $this->openAiUsage($response)];
+            }
+
+            return ['success' => false, 'error' => ucfirst($provider).' API returned an empty text response.'];
+        }
+
+        $full = '';
+        $usage = ['input' => null, 'output' => null];
+        $this->consumeLines($response, function (string $line) use (&$full, &$usage, $onDelta): void {
+            $trimmed = trim($line);
+            if (! str_starts_with($trimmed, 'data:')) {
+                return;
+            }
+            $raw = trim(substr($trimmed, 5));
+            if ($raw === '' || $raw === '[DONE]') {
+                return;
+            }
+            $json = json_decode($raw, true);
+            if (! is_array($json)) {
+                return;
+            }
+            $delta = $json['choices'][0]['delta']['content'] ?? $json['choices'][0]['message']['content'] ?? '';
+            if (is_string($delta) && $delta !== '') {
+                $full .= $delta;
+                $onDelta($delta);
+            }
+            if (isset($json['usage']) && is_array($json['usage'])) {
+                $usage = [
+                    'input' => is_numeric($json['usage']['prompt_tokens'] ?? null) ? (int) $json['usage']['prompt_tokens'] : $usage['input'],
+                    'output' => is_numeric($json['usage']['completion_tokens'] ?? null) ? (int) $json['usage']['completion_tokens'] : $usage['output'],
+                ];
+            }
+        });
+
+        return $full !== ''
+            ? ['success' => true, 'text' => $full, 'usage' => $usage]
+            : ['success' => false, 'error' => ucfirst($provider).' API returned an empty streamed response.'];
+    }
+
+    /**
+     * @param  list<array{role: string, content: string}>  $messages
+     * @param  callable(string): void  $onDelta
+     * @return array{success: bool, text?: string, usage?: array{input: ?int, output: ?int}, error?: string, network_error?: bool}
+     */
+    private function streamOllama(string $model, string $apiKey, array $messages, callable $onDelta, ?float $temperature): array
+    {
+        $effectiveModel = $model ?: 'gemma4:e4b';
+        $payload = ['model' => $effectiveModel, 'messages' => $messages, 'stream' => true];
+        if ($temperature !== null) {
+            $payload['options'] = ['temperature' => $temperature];
+        }
+
+        $url = $apiKey !== ''
+            ? 'https://ollama.com/api/chat'
+            : rtrim((string) config('chat_ai.ollama_url', 'http://localhost:11434'), '/').'/api/chat';
+
+        $pending = Http::connectTimeout(8)->timeout(120)->withOptions(['stream' => true]);
+        if ($apiKey !== '') {
+            $pending = $pending->withToken($apiKey);
+        }
+
+        $response = $pending->post($url, $payload);
+        if (! $response->successful()) {
+            return ['success' => false, 'error' => "Ollama API Error ({$response->status()}): ".$this->extractError($response)];
+        }
+
+        $full = '';
+        $usage = ['input' => null, 'output' => null];
+        $this->consumeLines($response, function (string $line) use (&$full, &$usage, $onDelta): void {
+            $trimmed = trim($line);
+            if ($trimmed === '') {
+                return;
+            }
+            $json = json_decode($trimmed, true);
+            if (! is_array($json)) {
+                return;
+            }
+            $delta = $json['message']['content'] ?? $json['response'] ?? '';
+            if (is_string($delta) && $delta !== '') {
+                $full .= $delta;
+                $onDelta($delta);
+            }
+            if (is_numeric($json['prompt_eval_count'] ?? null)) {
+                $usage['input'] = (int) $json['prompt_eval_count'];
+            }
+            if (is_numeric($json['eval_count'] ?? null)) {
+                $usage['output'] = (int) $json['eval_count'];
+            }
+        });
+
+        return $full !== ''
+            ? ['success' => true, 'text' => $full, 'usage' => $usage]
+            : ['success' => false, 'error' => 'Ollama returned an empty streamed response.'];
+    }
+
+    /**
+     * @param  callable(string): void  $onDelta
+     * @return array{success: bool, text?: string, usage?: array{input: ?int, output: ?int}, error?: string, network_error?: bool}
+     */
+    private function streamGemini(string $model, string $apiKey, string $systemContext, string $prompt, callable $onDelta, ?float $temperature): array
+    {
+        $effectiveModel = $model ?: 'gemini-3.6-flash';
+        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$effectiveModel}:streamGenerateContent?alt=sse&key=".urlencode($apiKey);
+
+        $payload = [
+            'contents' => [[
+                'role' => 'user',
+                'parts' => [['text' => $systemContext."\n\nUser Request: ".$prompt]],
+            ]],
+        ];
+        if ($temperature !== null) {
+            $payload['generationConfig'] = ['temperature' => $temperature];
+        }
+
+        $response = Http::connectTimeout(10)->timeout(120)->withOptions(['stream' => true])->post($url, $payload);
+        if (! $response->successful()) {
+            return ['success' => false, 'error' => "Gemini API Error ({$response->status()}): ".$this->extractError($response)];
+        }
+
+        $full = '';
+        $usage = ['input' => null, 'output' => null];
+        $this->consumeLines($response, function (string $line) use (&$full, &$usage, $onDelta): void {
+            $trimmed = trim($line);
+            if (! str_starts_with($trimmed, 'data:')) {
+                return;
+            }
+            $json = json_decode(trim(substr($trimmed, 5)), true);
+            if (! is_array($json)) {
+                return;
+            }
+            $delta = $json['candidates'][0]['content']['parts'][0]['text'] ?? '';
+            if (is_string($delta) && $delta !== '') {
+                $full .= $delta;
+                $onDelta($delta);
+            }
+            if (isset($json['usageMetadata']) && is_array($json['usageMetadata'])) {
+                if (is_numeric($json['usageMetadata']['promptTokenCount'] ?? null)) {
+                    $usage['input'] = (int) $json['usageMetadata']['promptTokenCount'];
+                }
+                if (is_numeric($json['usageMetadata']['candidatesTokenCount'] ?? null)) {
+                    $usage['output'] = (int) $json['usageMetadata']['candidatesTokenCount'];
+                }
+            }
+        });
+
+        return $full !== ''
+            ? ['success' => true, 'text' => $full, 'usage' => $usage]
+            : ['success' => false, 'error' => 'Gemini API returned an empty streamed response.'];
+    }
+
+    /**
+     * @param  callable(string): void  $onLine
+     */
+    private function consumeLines(Response $response, callable $onLine): void
+    {
+        $body = $response->toPsrResponse()->getBody();
+        $buffer = '';
+
+        while (! $body->eof()) {
+            $chunk = $body->read(1024);
+            if ($chunk === '') {
+                break;
+            }
+            $buffer .= $chunk;
+            while (($nl = strpos($buffer, "\n")) !== false) {
+                $line = substr($buffer, 0, $nl);
+                $buffer = substr($buffer, $nl + 1);
+                $onLine($line);
+            }
+        }
+
+        if ($buffer !== '') {
+            $onLine($buffer);
+        }
+    }
+
+    /**
+     * @return list<array{role: string, content: string}>
+     */
+    private function buildMessages(string $systemContext, string $prompt, array $history): array
+    {
+        $messages = [['role' => 'system', 'content' => $systemContext]];
+        foreach ($history as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $role = in_array($item['role'] ?? '', ['user', 'assistant'], true) ? $item['role'] : null;
+            $content = is_string($item['content'] ?? null) ? trim($item['content']) : '';
+            if ($role !== null && $content !== '') {
+                $messages[] = ['role' => $role, 'content' => $content];
+            }
+        }
+        $messages[] = ['role' => 'user', 'content' => $prompt];
+
+        return $messages;
+    }
+
+    private function senopatiChatEndpoint(): string
+    {
+        $baseUrl = (string) config('services.senopati.base_url', 'https://senopati.lab-alpro.com');
+
+        return (string) (config('services.senopati.endpoint') ?: rtrim($baseUrl, '/').'/llm-gateway/v1/chat/completions');
+    }
+
+    private function senopatiModelsEndpoint(): string
+    {
+        $endpoint = $this->senopatiChatEndpoint();
+        if (str_ends_with($endpoint, '/chat/completions')) {
+            return substr($endpoint, 0, -strlen('/chat/completions')).'/models';
+        }
+        $baseUrl = (string) config('services.senopati.base_url', 'https://senopati.lab-alpro.com');
+
+        return rtrim($baseUrl, '/').'/llm-gateway/v1/models';
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function extractModelIds(string $provider, Response $response): array
+    {
+        $json = $response->json();
+        if (! is_array($json)) {
+            return [];
+        }
+
+        if ($provider === 'gemini' && isset($json['models']) && is_array($json['models'])) {
+            $out = [];
+            foreach ($json['models'] as $item) {
+                $name = is_array($item) ? (string) ($item['name'] ?? '') : '';
+                if ($name !== '') {
+                    $out[] = preg_replace('/^models\//', '', $name) ?? $name;
+                }
+            }
+
+            return array_values(array_unique($out));
+        }
+
+        if (in_array($provider, ['ollama', 'ollama_cloud', 'ollama-cloud', 'ollamacloud'], true) && isset($json['models']) && is_array($json['models'])) {
+            $out = [];
+            foreach ($json['models'] as $item) {
+                $name = is_array($item) ? (string) ($item['name'] ?? $item['model'] ?? '') : '';
+                if ($name !== '') {
+                    $out[] = $name;
+                }
+            }
+
+            return array_values(array_unique($out));
+        }
+
+        if (isset($json['data']) && is_array($json['data'])) {
+            $out = [];
+            foreach ($json['data'] as $item) {
+                $id = is_array($item) ? (string) ($item['id'] ?? '') : '';
+                if ($id !== '') {
+                    $out[] = $id;
+                }
+            }
+
+            return array_values(array_unique($out));
+        }
+
+        return [];
+    }
+
     private function extractError($response): string
     {
         $json = $response->json();

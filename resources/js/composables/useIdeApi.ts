@@ -17,6 +17,10 @@ export interface IdeRoutes {
   kernels: string;
   codeRun: string;
   agentPrompt: string;
+  agentStream?: string;
+  agentTest?: string;
+  fileSearch?: string;
+  projectDownload?: string;
   compare?: string;
   chats?: string;
   terminalExecute: string;
@@ -45,6 +49,10 @@ export const defaultRoutes: IdeRoutes = {
   kernels: '/ide/api/kernels',
   codeRun: '/ide/api/code/run',
   agentPrompt: '/ide/api/agent/prompt',
+  agentStream: '/ide/api/agent/stream',
+  agentTest: '/ide/api/agent/test-connection',
+  fileSearch: '/ide/api/file/search',
+  projectDownload: '/ide/api/project/download',
   compare: '/ide/api/compare',
   chats: '/ide/api/chats',
   terminalExecute: '/ide/api/terminal/execute',
@@ -218,6 +226,32 @@ export interface LintResponse {
   error?: string;
 }
 
+export interface ProviderProbeResponse {
+  success: boolean;
+  category: 'ok' | 'auth' | 'model_missing' | 'network' | 'provider';
+  httpStatus: number | null;
+  message: string;
+  models: string[];
+  latencyMs: number;
+  error?: string;
+}
+
+export interface SearchMatch {
+  path: string;
+  line: number;
+  column: number;
+  preview: string;
+  matchLength: number;
+}
+
+export interface SearchResponse {
+  success: boolean;
+  matches: SearchMatch[];
+  filesSearched: number;
+  truncated: boolean;
+  error?: string;
+}
+
 function csrf(): string {
   if (typeof document === 'undefined') return '';
   return (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '';
@@ -329,6 +363,16 @@ export function createIdeApi(routes: IdeRoutes, project = 'ide') {
       currentCode: string;
       sessionId?: number | null;
     }) => post(scope(routes.agentPrompt), payload),
+    testProviderConnection: (provider: string, apiKey: string, model?: string) =>
+      post<ProviderProbeResponse>(scope(routes.agentTest || defaultRoutes.agentTest!), { provider, apiKey, model }),
+    agentStreamUrl: () => scope(routes.agentStream || defaultRoutes.agentStream!),
+    searchFiles: (query: string, options?: { caseSensitive?: boolean; regex?: boolean }) =>
+      post<SearchResponse>(scope(routes.fileSearch || defaultRoutes.fileSearch!), {
+        query,
+        caseSensitive: options?.caseSensitive ?? false,
+        regex: options?.regex ?? false,
+      }),
+    projectDownloadUrl: () => scope(routes.projectDownload || defaultRoutes.projectDownload!),
     // Compare mode: one prompt, several models, saved for history and stats.
     compareCreate: (prompt: string, models: { provider: string; model: string }[]) =>
       post<Ok<{ comparison?: Comparison }>>(scope(compareBase), { prompt, models }),

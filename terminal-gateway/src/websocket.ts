@@ -6,6 +6,8 @@ import { jwtVerify } from "jose";
 import {
     attachTerminal,
     createTerminal,
+    isDockerImageMissingError,
+    isDockerUnavailableError,
     resizeTerminal,
     terminateTerminal,
     type TerminalSession,
@@ -352,13 +354,19 @@ export function setupWebSocket(server: Server): void {
 
                 authenticating = false;
 
+                const clientMessage = isDockerUnavailableError(error)
+                    ? "Layanan terminal sandbox sedang tidak tersedia saat ini. Coba lagi beberapa saat."
+                    : isDockerImageMissingError(error)
+                      ? "Image sandbox terminal belum tersedia di server."
+                      : "Terminal operation failed";
+
                 sendJSON(ws, {
                     type: "error",
-                    message: "Terminal operation failed",
+                    message: clientMessage,
                 });
 
                 if (!authenticated) {
-                    ws.close(4001, "Terminal authentication failed");
+                    ws.close(4001, "Terminal unavailable");
                 }
             }
         });

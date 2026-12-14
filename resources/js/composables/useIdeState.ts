@@ -50,7 +50,7 @@ export interface LintDiagnostic {
   endLine?: number;
   endColumn?: number;
   severity: 'error' | 'warning';
-  source: 'phpstan' | 'php' | 'eslint' | 'stylelint' | 'htmlhint';
+  source: 'phpstan' | 'php' | 'eslint' | 'stylelint' | 'htmlhint' | 'python';
   rule: string;
   message: string;
 }
@@ -106,7 +106,7 @@ export function useIdeState() {
   // Toggleable UI panels (Explorer/Git sidebar & Coding Agent chat panel)
   const isExplorerOpen = ref(readBoolStorage('ide.panel.explorer', true));
   const isChatOpen = ref(readBoolStorage('ide.panel.chat', true));
-  const sidebarTab = ref<'explorer' | 'git'>('explorer');
+  const sidebarTab = ref<'explorer' | 'search' | 'git'>('explorer');
 
   // Git summary state (shared across HeaderNav, SidebarExplorer, Status Bar)
   const gitBranch = ref('');
@@ -151,7 +151,7 @@ export function useIdeState() {
     setChatOpen(!isChatOpen.value);
   }
 
-  function openSidebarTab(tab: 'explorer' | 'git') {
+  function openSidebarTab(tab: 'explorer' | 'search' | 'git') {
     if (isExplorerOpen.value && sidebarTab.value === tab) {
       setExplorerOpen(false);
       return;

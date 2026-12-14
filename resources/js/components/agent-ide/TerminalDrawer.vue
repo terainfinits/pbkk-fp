@@ -21,6 +21,11 @@ const isMinimized = ref(true);
 const execTime = ref<number | null>(null);
 const connectionStatus = ref('Siap');
 let hasAttemptedConnect = false;
+const canReconnect = computed(() =>
+  ['Disconnected', 'Offline', 'Error', 'Connection error', 'Exited', 'Terminated'].includes(
+    connectionStatus.value,
+  ),
+);
 
 const errorCount = computed(() =>
   state.diagnostics.value.filter((d) => d.severity === 'error').length,
@@ -222,6 +227,9 @@ async function connectTerminal() {
 
     socket.onerror = () => {
       connectionStatus.value = 'Connection error';
+      term?.writeln(
+        '\r\n\x1b[33mLayanan terminal sandbox sedang tidak tersedia. Klik "Hubungkan Ulang" untuk mencoba lagi.\x1b[0m',
+      );
     };
 
     socket.onclose = () => {
@@ -395,6 +403,18 @@ function ensureTerminalConnected() {
   void connectTerminal();
 }
 
+function reconnectTerminal() {
+  if (!term) return;
+  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
+    socket.close();
+  }
+  socket = null;
+  isAuthenticated = false;
+  hasAttemptedConnect = true;
+  term.writeln('\r\n\x1b[90mMenghubungkan ulang ke terminal proyek...\x1b[0m');
+  void connectTerminal();
+}
+
 function toggleTerminalDrawer() {
   isMinimized.value = !isMinimized.value;
 }
@@ -504,6 +524,15 @@ watch(activeTab, () => {
         >
           {{ connectionStatus }}
         </span>
+
+        <button
+          v-if="!isMinimized && activeTab === 'shell' && canReconnect"
+          type="button"
+          class="ml-1 px-2 py-0.5 rounded border border-indigo-500/40 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-200 text-[10px] font-medium transition"
+          @click="reconnectTerminal"
+        >
+          <i class="fa-solid fa-rotate-right mr-1 text-[9px]"></i>Hubungkan Ulang
+        </button>
 
         <span
           v-else-if="!isMinimized && activeTab === 'kernel'"

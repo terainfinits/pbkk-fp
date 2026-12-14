@@ -10,6 +10,7 @@ import HeaderNav from '@/components/agent-ide/HeaderNav.vue';
 import SidebarExplorer from '@/components/agent-ide/SidebarExplorer.vue';
 import EditorPane from '@/components/agent-ide/EditorPane.vue';
 import ChatPanel, { type ChatMode } from '@/components/agent-ide/ChatPanel.vue';
+import StreamChatPanel from '@/components/agent-ide/StreamChatPanel.vue';
 import ComparePanel from '@/components/agent-ide/ComparePanel.vue';
 import HarnessPanel from '@/components/agent-ide/HarnessPanel.vue';
 import SettingsModal from '@/components/agent-ide/SettingsModal.vue';
@@ -133,19 +134,26 @@ const state = useIdeState();
 // Modals
 const isSettingsOpen = ref(false);
 const harness = ref<InstanceType<typeof HarnessPanel>>();
+const streamChat = ref<InstanceType<typeof StreamChatPanel>>();
 async function startAgent(
     text: string,
     options?: { provider?: string; model?: string; apiKey?: string },
 ) {
     return (await harness.value?.start(text, options)) ?? false;
 }
+async function startStream(
+    text: string,
+    options: { provider: string; model: string; apiKey: string },
+) {
+    return (await streamChat.value?.sendPrompt(text, options)) ?? false;
+}
 
 const CHAT_MODE_KEY = 'agent_chat_mode';
 function savedChatMode(): ChatMode {
     try {
-        return localStorage.getItem(CHAT_MODE_KEY) === 'compare'
-            ? 'compare'
-            : 'normal';
+        const saved = localStorage.getItem(CHAT_MODE_KEY);
+        if (saved === 'compare' || saved === 'stream') return saved;
+        return 'normal';
     } catch {
         return 'normal';
     }
@@ -191,6 +199,11 @@ function handleGlobalShortcut(e: KeyboardEvent) {
     } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g') {
         e.preventDefault();
         state.openSidebarTab('git');
+    } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        state.sidebarTab.value = 'search';
+        if (!state.isExplorerOpen.value) state.setExplorerOpen(true);
+        window.dispatchEvent(new Event('ide:focus-search'));
     } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         state.toggleChat();
@@ -295,6 +308,7 @@ onBeforeUnmount(() => {
                         harness?.blockedReason ?? 'Menyiapkan proyek…'
                     "
                     :start-agent="startAgent"
+                    :start-stream="startStream"
                     class="min-h-0 !w-full flex-1"
                 >
                     <template #agent
@@ -307,6 +321,11 @@ onBeforeUnmount(() => {
                             @prepared="refreshProject"
                             @applied="refreshFiles"
                             class="min-h-0 !w-full flex-1"
+                        /> </template
+                    ><template #stream
+                        ><StreamChatPanel
+                            ref="streamChat"
+                            class="min-h-0 flex-1"
                         /> </template
                     ><template #compare
                         ><ComparePanel

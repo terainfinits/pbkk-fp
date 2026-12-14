@@ -175,6 +175,48 @@ export async function terminateTerminal(
   }
 }
 
+export async function isDockerAvailable(): Promise<boolean> {
+  try {
+    await docker.ping();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isDockerUnavailableError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+
+  const err = error as { code?: string; message?: string; statusCode?: number };
+  const code = String(err.code ?? "").toUpperCase();
+  const message = String(err.message ?? "").toLowerCase();
+
+  if (["ENOENT", "ECONNREFUSED", "EACCES", "EPIPE"].includes(code)) {
+    return true;
+  }
+
+  return (
+    message.includes("docker_engine") ||
+    message.includes("docker.sock") ||
+    message.includes("connect enoent") ||
+    message.includes("connect econnrefused") ||
+    message.includes("cannot connect to the docker daemon")
+  );
+}
+
+export function isDockerImageMissingError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+
+  const err = error as { statusCode?: number; message?: string };
+  const message = String(err.message ?? "").toLowerCase();
+
+  return err.statusCode === 404 && message.includes("no such image");
+}
+
 export async function cleanupOrphanedTerminals(): Promise<void> {
   const containers = await docker.listContainers({
     all: true,

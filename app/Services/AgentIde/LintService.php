@@ -1,6 +1,6 @@
 <?php
 
-// Fitur: Linter kode IDE (PHPStan, ESLint, Stylelint, HTMLHint)
+// Fitur: Linter kode IDE (PHPStan, ESLint, Stylelint, HTMLHint, Python)
 // connect with ../../Http/Controllers/Api/AgentIde/LintController.php, ./FileExplorerService.php
 
 namespace App\Services\AgentIde;
@@ -45,6 +45,11 @@ class LintService
                 'label' => 'HTMLHint',
                 'extensions' => ['html', 'htm'],
             ],
+            'python' => [
+                'available' => $this->pythonBinary() !== null,
+                'label' => 'Python',
+                'extensions' => ['py'],
+            ],
         ];
     }
 
@@ -57,7 +62,7 @@ class LintService
         $clean = str_replace('\\', '/', $clean);
         $ext = strtolower(pathinfo($clean, PATHINFO_EXTENSION));
 
-        if (! in_array($ext, ['php', 'js', 'mjs', 'cjs', 'jsx', 'css', 'html', 'htm'], true)) {
+        if (! in_array($ext, ['php', 'js', 'mjs', 'cjs', 'jsx', 'css', 'html', 'htm', 'py'], true)) {
             return [];
         }
 
@@ -80,6 +85,7 @@ class LintService
                 'js', 'mjs', 'cjs', 'jsx' => $this->lintEslint([$clean => $targetPath]),
                 'css' => $this->lintStylelint([$clean => $targetPath]),
                 'html', 'htm' => $this->lintHtmlHint([$clean => $targetPath]),
+                'py' => $this->lintPython([$clean => $targetPath]),
             };
         } finally {
             if ($tempDir !== null && is_dir($tempDir)) {
@@ -103,6 +109,7 @@ class LintService
             'js' => [],
             'css' => [],
             'html' => [],
+            'py' => [],
         ];
 
         $iterator = new RecursiveIteratorIterator(
@@ -141,6 +148,9 @@ class LintService
             } elseif (in_array($ext, ['html', 'htm'], true)) {
                 $grouped['html'][$relative] = $full;
                 $total++;
+            } elseif ($ext === 'py') {
+                $grouped['py'][$relative] = $full;
+                $total++;
             }
         }
 
@@ -156,6 +166,9 @@ class LintService
         }
         if ($grouped['html'] !== []) {
             $diagnostics = array_merge($diagnostics, $this->lintHtmlHint($grouped['html']));
+        }
+        if ($grouped['py'] !== []) {
+            $diagnostics = array_merge($diagnostics, $this->lintPython($grouped['py']));
         }
 
         usort($diagnostics, fn (array $a, array $b) => [$a['file'], $a['line'], $a['column']] <=> [$b['file'], $b['line'], $b['column']]);
@@ -464,6 +477,94 @@ class LintService
         }
 
         return $diagnostics;
+    }
+
+    /**
+     * Syntax & AST check for Python files using the system Python interpreter.
+     *
+     * @param  array<string, string>  $fileMap  relative => absolute
+     * @return list<array{file: string, line: int, column: int, severity: string, source: string, rule: string, message: string}>
+     */
+    private function lintPython(array $fileMap): array
+    {
+        $python = $this->pythonBinary();
+        if ($python === null) {
+            return [];
+        }
+
+        $script = <<<'PY'
+import ast, json, sys
+issues = []
+for path in sys.argv[1:]:
+    try:
+        with open(path, 'r', encoding='utf-8', errors='replace') as fh:
+            src = fh.read()
+        ast.parse(src, filename=path)
+    except SyntaxError as exc:
+        issues.append({
+            'file': path,
+            'line': max(1, int(exc.lineno or 1)),
+            'column': max(1, int(exc.offset or 1)),
+            'rule': type(exc).__name__,
+            'message': str(exc.msg or 'Python syntax error'),
+        })
+print(json.dumps(issues))
+PY;
+
+        $reverseMap = $this->buildReverseMap($fileMap);
+        $proc = new Process([$python, '-c', $script, ...array_values($fileMap)], base_path());
+        $proc->setTimeout(15)->run();
+
+        $json = $this->decodeJson($proc->getOutput());
+        if (! is_array($json)) {
+            return [];
+        }
+
+        $diagnostics = [];
+        foreach ($json as $entry) {
+            if (! is_array($entry)) {
+                continue;
+            }
+            $diagnostics[] = [
+                'file' => $this->matchRelativePath((string) ($entry['file'] ?? ''), $reverseMap),
+                'line' => max(1, (int) ($entry['line'] ?? 1)),
+                'column' => max(1, (int) ($entry['column'] ?? 1)),
+                'severity' => 'error',
+                'source' => 'python',
+                'rule' => (string) ($entry['rule'] ?? 'SyntaxError'),
+                'message' => (string) ($entry['message'] ?? 'Python syntax error'),
+            ];
+        }
+
+        return $diagnostics;
+    }
+
+    private ?string $cachedPython = null;
+
+    private bool $pythonChecked = false;
+
+    private function pythonBinary(): ?string
+    {
+        if ($this->pythonChecked) {
+            return $this->cachedPython;
+        }
+        $this->pythonChecked = true;
+
+        $candidates = PHP_OS_FAMILY === 'Windows' ? ['python', 'python3'] : ['python3', 'python'];
+        foreach ($candidates as $bin) {
+            $proc = new Process([$bin, '--version']);
+            try {
+                if ($proc->setTimeout(4)->run() === 0) {
+                    $this->cachedPython = $bin;
+
+                    return $bin;
+                }
+            } catch (\Throwable) {
+                // try next candidate
+            }
+        }
+
+        return null;
     }
 
     /**

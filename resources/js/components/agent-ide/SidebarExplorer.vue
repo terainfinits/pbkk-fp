@@ -6,6 +6,7 @@ connect with ./FileDropZone.vue, ./TreeNode.vue -->
 import { inject, onMounted, onBeforeUnmount, ref } from 'vue';
 import TreeNode from './TreeNode.vue';
 import GitPanel from './GitPanel.vue';
+import SearchPanel from './SearchPanel.vue';
 import type { IdeApi } from '@/composables/useIdeApi';
 import type { useIdeState } from '@/composables/useIdeState';
 
@@ -193,6 +194,23 @@ onBeforeUnmount(() => {
         <button
           type="button"
           role="tab"
+          :aria-selected="sidebarTab === 'search'"
+          title="Cari di seluruh proyek (Ctrl+Shift+F)"
+          class="px-2 py-1 rounded text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5 transition"
+          :class="
+            sidebarTab === 'search'
+              ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/35'
+              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70 border border-transparent'
+          "
+          @click="sidebarTab = 'search'"
+        >
+          <i class="fa-solid fa-magnifying-glass text-[10px]"></i>
+          <span>Cari</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
           :aria-selected="sidebarTab === 'git'"
           class="px-2 py-1 rounded text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5 transition"
           :class="
@@ -239,6 +257,13 @@ onBeforeUnmount(() => {
           <button title="Unggah File" class="w-6 h-6 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center justify-center transition" @click="openUpload">
             <i class="fa-solid fa-upload text-xs"></i>
           </button>
+          <a
+            :href="api.projectDownloadUrl()"
+            title="Unduh proyek sebagai ZIP"
+            class="w-6 h-6 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center justify-center transition"
+          >
+            <i class="fa-solid fa-file-zipper text-xs"></i>
+          </a>
           <button title="Muat Ulang" class="w-6 h-6 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 flex items-center justify-center transition" @click="loadTree">
             <i class="fa-solid fa-rotate text-xs"></i>
           </button>
@@ -287,6 +312,9 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+
+    <!-- Search View -->
+    <SearchPanel v-show="sidebarTab === 'search'" />
 
     <!-- Git View -->
     <GitPanel v-show="sidebarTab === 'git'" />
