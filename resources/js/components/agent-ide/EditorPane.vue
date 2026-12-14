@@ -244,14 +244,34 @@ function openProblemsTab() {
   window.dispatchEvent(new Event('ide:open-problems'));
 }
 
+async function ensureThemesReady(monInstance?: typeof import('monaco-editor')) {
+  const mon = monInstance ?? (await loadMonaco());
+  if (mon && isBrowser) {
+    monaco = mon;
+    defineIdeThemes(mon);
+    mon.editor.setTheme(currentTheme.value);
+  }
+  return mon;
+}
+
+const handleEditorWillMount = (mon: any) => {
+  if (mon && isBrowser) {
+    monaco = mon;
+    defineIdeThemes(mon);
+    mon.editor.setTheme(currentTheme.value);
+  }
+};
+
+const handleProposalEditorMount = async () => {
+  await ensureThemesReady();
+};
+
 const handleEditorMount = async (editorInstance?: any) => {
   if (editorInstance) {
     monacoEditorInstance.value = editorInstance;
   }
-  const mon = await loadMonaco();
+  const mon = await ensureThemesReady();
   if (mon && isBrowser) {
-    defineIdeThemes(mon);
-    mon.editor.setTheme(currentTheme.value);
     syncMonacoMarkers();
     if (pendingReveal.value && activeTab.value?.path === pendingReveal.value.path) {
       revealInEditor(pendingReveal.value.line, pendingReveal.value.column);
@@ -460,6 +480,7 @@ const handleKeydown = (e: KeyboardEvent) => {
 };
 
 onMounted(async () => {
+  await ensureThemesReady();
   const mod = await import('monaco-editor-vue3');
   CodeEditorComponent.value = mod.CodeEditor;
   DiffEditorInlineComponent.value = mod.DiffEditor;
@@ -802,6 +823,8 @@ onBeforeUnmount(() => {
           :theme="currentTheme"
           :options="{ readOnly: true, renderSideBySide: true, automaticLayout: true, minimap: { enabled: false } }"
           class="h-full w-full"
+          @editorWillMount="handleEditorWillMount"
+          @editorDidMount="handleProposalEditorMount"
         />
         <component
           v-else-if="state.proposal.value && CodeEditorComponent"
@@ -812,6 +835,8 @@ onBeforeUnmount(() => {
           :theme="currentTheme"
           :options="{ readOnly: true, automaticLayout: true, minimap: { enabled: false } }"
           class="h-full w-full"
+          @editorWillMount="handleEditorWillMount"
+          @editorDidMount="handleProposalEditorMount"
         />
         <component
           :is="CodeEditorComponent"
@@ -824,6 +849,7 @@ onBeforeUnmount(() => {
           :options="{ minimap: { enabled: false }, automaticLayout: true }"
           class="h-full w-full"
           @cursorPositionChange="updateCursor"
+          @editorWillMount="handleEditorWillMount"
           @editorDidMount="handleEditorMount"
         />
       </div>
