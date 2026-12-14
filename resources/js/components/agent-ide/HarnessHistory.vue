@@ -1,7 +1,7 @@
 <!-- Fitur: Harness tugas coding
 connect with ./HarnessPanel.vue, ../../../../app/Http/Controllers/HarnessController.php -->
 <script setup lang="ts">
-import { nextTick, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 
 type Item = {
     id: number;
@@ -10,7 +10,7 @@ type Item = {
     status: string;
 };
 
-defineProps<{
+const props = defineProps<{
     items: Item[];
     currentId?: number;
     hasMore: boolean;
@@ -23,6 +23,16 @@ const emit = defineEmits<{
     remove: [id: number];
     more: [];
 }>();
+
+// Pencarian lokal pada judul dan teks tugas yang sudah dimuat.
+const query = ref('');
+const filteredItems = computed(() => {
+    const q = query.value.trim().toLowerCase();
+    if (!q) return props.items;
+    return props.items.filter((i) =>
+        `${i.title ?? ''} ${i.task}`.toLowerCase().includes(q),
+    );
+});
 
 // Hanya satu baris yang bisa diedit atau dikonfirmasi hapus pada satu waktu.
 const editing = ref<number>();
@@ -80,9 +90,37 @@ function confirmDelete(id: number) {
                 class="fa-solid fa-chevron-down text-[9px] text-slate-500 transition-transform group-open:rotate-180"
             ></i>
         </summary>
+        <div class="relative mt-2">
+            <i
+                class="fa-solid fa-magnifying-glass absolute left-2 top-2 text-[10px] text-slate-500"
+            ></i>
+            <input
+                v-model="query"
+                type="text"
+                aria-label="Cari riwayat tugas"
+                placeholder="Cari riwayat tugas..."
+                class="w-full rounded border border-slate-700/80 bg-slate-900 px-2 py-1 pl-6 pr-6 text-[11px] text-slate-200 placeholder-slate-500 outline-none transition focus:border-indigo-500"
+                @keydown.esc.stop.prevent="query = ''"
+            />
+            <button
+                v-if="query"
+                type="button"
+                aria-label="Hapus kata kunci"
+                class="absolute right-2 top-1.5 text-[10px] text-slate-500 hover:text-slate-300"
+                @click="query = ''"
+            >
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
         <div class="mt-2 max-h-44 space-y-1 overflow-y-auto pr-0.5">
+            <p
+                v-if="query && filteredItems.length === 0"
+                class="px-2 py-1.5 text-[11px] italic text-slate-500"
+            >
+                Tidak ada tugas yang cocok{{ hasMore ? ' (muat lebih banyak untuk mencari lebih jauh)' : '' }}.
+            </p>
             <div
-                v-for="item in items"
+                v-for="item in filteredItems"
                 :key="item.id"
                 class="rounded-md border text-[11px]"
                 :class="
