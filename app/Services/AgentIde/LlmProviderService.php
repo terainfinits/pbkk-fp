@@ -25,7 +25,7 @@ class LlmProviderService
     public function dispatch(string $provider, string $model, string $apiKey, string $systemContext, string $prompt, array $history = [], ?float $temperature = null): array
     {
         return match (strtolower($provider)) {
-            'gemini' => $this->callGemini($model, $apiKey, $systemContext, $prompt, $temperature),
+            'gemini' => $this->callGemini($model, $apiKey, $systemContext, $prompt, $history, $temperature),
             'claude' => $this->callClaude($model, $apiKey, $systemContext, $prompt, $temperature),
             'moonshot', 'kimi' => $this->callMoonshot($model, $apiKey, $systemContext, $prompt, $temperature),
             'gpt', 'openai', 'deepseek' => $this->callOpenAiCompatible($provider, $model, $apiKey, $systemContext, $prompt, $temperature),
@@ -35,16 +35,13 @@ class LlmProviderService
         };
     }
 
-    private function callGemini(string $model, string $apiKey, string $systemContext, string $prompt, ?float $temperature = null): array
+    private function callGemini(string $model, string $apiKey, string $systemContext, string $prompt, array $history = [], ?float $temperature = null): array
     {
         $effectiveModel = $model ?: 'gemini-3.6-flash';
         $url = "https://generativelanguage.googleapis.com/v1beta/models/{$effectiveModel}:generateContent?key={$apiKey}";
 
         $payload = [
-            'contents' => [[
-                'role' => 'user',
-                'parts' => [['text' => $systemContext . "\n\nUser Request: " . $prompt]],
-            ]],
+            'contents' => $this->buildGeminiContents($systemContext, $prompt, $history),
         ];
         if ($temperature !== null) {
             $payload['generationConfig'] = ['temperature' => $temperature];
@@ -406,7 +403,7 @@ class LlmProviderService
             return match ($norm) {
                 'gpt', 'openai', 'deepseek', 'moonshot', 'kimi', 'senopati' => $this->streamOpenAiCompatible($norm, $model, $apiKey, $messages, $onDelta, $temperature),
                 'ollama', 'ollama_cloud', 'ollama-cloud', 'ollamacloud' => $this->streamOllama($model, $apiKey, $messages, $onDelta, $temperature),
-                'gemini' => $this->streamGemini($model, $apiKey, $systemContext, $prompt, $onDelta, $temperature),
+                'gemini' => $this->streamGemini($model, $apiKey, $systemContext, $prompt, $history, $onDelta, $temperature),
                 default => $this->dispatchAndEmit($provider, $model, $apiKey, $systemContext, $prompt, $onDelta, $history, $temperature),
             };
         } catch (ConnectionException $e) {
@@ -587,16 +584,13 @@ class LlmProviderService
      * @param  callable(string): void  $onDelta
      * @return array{success: bool, text?: string, usage?: array{input: ?int, output: ?int}, error?: string, network_error?: bool}
      */
-    private function streamGemini(string $model, string $apiKey, string $systemContext, string $prompt, callable $onDelta, ?float $temperature): array
+    private function streamGemini(string $model, string $apiKey, string $systemContext, string $prompt, array $history = [], ?callable $onDelta = null, ?float $temperature = null): array
     {
         $effectiveModel = $model ?: 'gemini-3.6-flash';
         $url = "https://generativelanguage.googleapis.com/v1beta/models/{$effectiveModel}:streamGenerateContent?alt=sse&key=".urlencode($apiKey);
 
         $payload = [
-            'contents' => [[
-                'role' => 'user',
-                'parts' => [['text' => $systemContext."\n\nUser Request: ".$prompt]],
-            ]],
+            'contents' => $this->buildGeminiContents($systemContext, $prompt, $history),
         ];
         if ($temperature !== null) {
             $payload['generationConfig'] = ['temperature' => $temperature];
@@ -662,6 +656,31 @@ class LlmProviderService
         if ($buffer !== '') {
             $onLine($buffer);
         }
+    }
+
+    /**
+     * @return list<array{role: string, parts: list<array{text: string}>}>
+     */
+    private function buildGeminiContents(string $systemContext, string $prompt, array $history): array
+    {
+        $contents = [];
+        foreach ($history as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $role = match ($item['role'] ?? '') {
+                'assistant' => 'model',
+                'user' => 'user',
+                default => null,
+            };
+            $content = is_string($item['content'] ?? null) ? trim($item['content']) : '';
+            if ($role !== null && $content !== '') {
+                $contents[] = ['role' => $role, 'parts' => [['text' => $content]]];
+            }
+        }
+        $contents[] = ['role' => 'user', 'parts' => [['text' => $systemContext."\n\nUser Request: ". $prompt]]];
+
+        return $contents;
     }
 
     /**
