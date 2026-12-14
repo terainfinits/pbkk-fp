@@ -1,7 +1,9 @@
 <!-- Fitur: Chat SSE Streaming real-time di IDE
 connect with ../../composables/useIdeApi.ts, ../../composables/useIdeState.ts, ./ChatPanel.vue -->
 <script setup lang="ts">
-import { inject, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { inject, nextTick, ref, onBeforeUnmount, onMounted } from 'vue';
+import { marked } from 'marked';
+import DOMPurify from 'dompurify';
 import type { IdeApi } from '@/composables/useIdeApi';
 import type { useIdeState } from '@/composables/useIdeState';
 
@@ -169,6 +171,17 @@ function stopStreaming() {
   });
 }
 
+// Fungsi helper untuk merender Markdown dan mensanitasinya secara aman
+function renderMarkdown(content: string): string {
+  if (!content) return '';
+  try {
+    const rawHtml = marked.parse(content, { async: false, gfm: true }) as string;
+    return DOMPurify.sanitize(rawHtml);
+  } catch {
+    return content;
+  }
+}
+
 async function sendPrompt(text: string, options: StreamStartOptions): Promise<boolean> {
   const trimmed = text.trim();
   if (!trimmed || isStreaming.value) return false;
@@ -301,10 +314,6 @@ defineExpose({ sendPrompt, stopStreaming, isStreaming });
 <template>
   <div class="flex min-h-0 flex-1 flex-col bg-[#0b0f1a]">
     <div class="flex items-center justify-between border-b border-slate-800/80 bg-[#0c111e] px-3 py-1.5 text-[11px]">
-      <span class="flex items-center gap-1.5 text-slate-300 font-medium">
-        <i class="fa-solid fa-bolt text-amber-400 text-[10px]"></i>
-        Chat Streaming (SSE)
-      </span>
       <div class="flex items-center gap-1.5">
         <button
           v-if="isStreaming"
@@ -435,9 +444,15 @@ defineExpose({ sendPrompt, stopStreaming, isStreaming });
           <div v-if="msg.error" class="text-rose-300 text-[11px] whitespace-pre-wrap break-words">
             {{ msg.error }}
           </div>
-          <div v-else class="text-slate-200 whitespace-pre-wrap break-words leading-relaxed font-sans">
-            {{ msg.content }}<span v-if="msg.streaming" class="inline-block w-1.5 h-3.5 ml-0.5 bg-indigo-400 animate-pulse align-middle"></span>
-          </div>
+          <!-- Render Markdown menggunakan kelas .markdown-body -->
+          <div
+            v-else
+            class="markdown-body text-slate-200 leading-relaxed font-sans"
+            v-html="renderMarkdown(msg.content)"
+          ></div>
+          <!-- Kursor berkedip ketika masih proses streaming -->
+          <span v-if="msg.streaming" class="inline-block w-1.5 h-3.5 ml-0.5 bg-indigo-400 animate-pulse align-middle"></span>
+
           <p v-if="msg.notice" class="text-[10px] text-amber-300/90 border-t border-slate-800 pt-1">
             {{ msg.notice }}
           </p>
