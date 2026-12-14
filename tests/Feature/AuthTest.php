@@ -23,7 +23,7 @@ test('guest sees auth pages and cannot access the ide or its api', function () {
     $this->get('/dashboard')->assertNotFound();
 });
 
-test('registration signs in and redirects to the ide', function () {
+test('registration signs in and redirects to projects', function () {
     $response = $this->post(route('register'), [
         'name' => 'Tester',
         'email' => 'tester@example.com',
@@ -31,7 +31,7 @@ test('registration signs in and redirects to the ide', function () {
         'password_confirmation' => 'Password123!',
     ]);
 
-    $response->assertRedirect(route('ide.index'));
+    $response->assertRedirect(route('projects.index'));
     $this->assertAuthenticated();
     expect(Hash::check('Password123!', User::where('email', 'tester@example.com')->firstOrFail()->password))->toBeTrue();
 });
@@ -44,7 +44,7 @@ test('login rejects wrong credentials and logout ends the session', function () 
     $this->assertGuest();
 
     $this->post(route('login'), ['email' => $user->email, 'password' => 'Password123!'])
-        ->assertRedirect(route('ide.index'));
+        ->assertRedirect(route('projects.index'));
     $this->assertAuthenticatedAs($user);
 
     $this->post(route('logout'))->assertRedirect(route('login'));

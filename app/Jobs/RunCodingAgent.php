@@ -247,7 +247,10 @@ class RunCodingAgent implements ShouldQueue
                         $result = 'Rencana berhasil diperbarui/diterima. Lanjutkan aksi berikutnya.';
                     }
                     elseif ($tool === 'finish') {
-                        if ($plan && isset($a['evidence']) && isset($plan['criteria']) && count($a['evidence']) !== count($plan['criteria'])) {
+                        if (!$plan) {
+                            throw new RuntimeException('Susun plan terlebih dahulu sebelum finish.');
+                        }
+                        if (isset($a['evidence']) && isset($plan['criteria']) && count($a['evidence']) !== count($plan['criteria'])) {
                             throw new RuntimeException('Jumlah evidence harus sama persis dengan jumlah criteria dalam plan.');
                         }
                         $evidence = $a;
@@ -310,6 +313,7 @@ class RunCodingAgent implements ShouldQueue
                                         [$code, $output] = $tools->test($snapshot, $runner, $run->id, $check);
                                         $checkStatus = $code === null ? 'skipped' : ($code === 0 ? 'passed' : 'failed');
                                         $checks[$name] = ['revision' => $revision, 'exit_code' => $code, 'status' => $checkStatus];
+                                        $this->event('test', "$name exit_code=$code\n".substr($output, -4000), $code);
                                         $result .= "$name exit_code=$code\n".substr($output, -4000)."\n";
                                         if ($code !== null && $code !== 0) {
                                             $revisionCode = $code;

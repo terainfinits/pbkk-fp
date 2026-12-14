@@ -3,6 +3,24 @@
 // connect with ../../app/Models/User.php, ../../routes/web.php
 
 use App\Models\User;
+use Symfony\Component\Process\Process;
+
+function dockerSandboxReady(): bool
+{
+    static $ready = null;
+    if ($ready !== null) {
+        return $ready;
+    }
+    try {
+        $proc = new Process(['docker', 'image', 'inspect', '--format', '{{.Id}}', 'sandbox-runner:latest']);
+        $proc->setTimeout(5);
+        $ready = $proc->run() === 0;
+    } catch (\Throwable) {
+        $ready = false;
+    }
+
+    return $ready;
+}
 
 beforeEach(function () {
     $this->withoutVite();
@@ -22,6 +40,10 @@ test('kernels api detects python php node', function () {
 });
 
 test('code runner executes python code in kernel', function () {
+    if (! dockerSandboxReady()) {
+        $this->markTestSkipped('Docker daemon atau image sandbox-runner:latest tidak aktif.');
+    }
+
     $response = $this->postJson(route('ide.api.code.run'), [
         'code' => 'print("Antigravity Python Kernel Test")',
         'language' => 'python'
@@ -35,6 +57,10 @@ test('code runner executes python code in kernel', function () {
 });
 
 test('code runner executes php code in kernel', function () {
+    if (! dockerSandboxReady()) {
+        $this->markTestSkipped('Docker daemon atau image sandbox-runner:latest tidak aktif.');
+    }
+
     $response = $this->postJson(route('ide.api.code.run'), [
         'code' => '<?php echo "Antigravity PHP Kernel Test";',
         'language' => 'php'
