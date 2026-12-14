@@ -25,19 +25,7 @@ const shared = computed(() => props.projects.filter((p) => p.role === 'member'))
 
 function csrfToken(): string {
     if (typeof document === 'undefined') return '';
-
-    const cookie = document.cookie
-        .split('; ')
-        .find((entry) => entry.startsWith('XSRF-TOKEN='))
-        ?.slice('XSRF-TOKEN='.length);
-
-    if (!cookie) return '';
-
-    try {
-        return decodeURIComponent(cookie);
-    } catch {
-        return cookie;
-    }
+    return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
 }
 
 async function api<T = any>(
@@ -48,7 +36,7 @@ async function api<T = any>(
     const res = await fetch(url, {
         method,
         headers: {
-            'X-XSRF-TOKEN': csrfToken(),
+            'X-CSRF-TOKEN': csrfToken(),
             Accept: 'application/json',
             ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
@@ -223,7 +211,7 @@ const downloadUrl = (p: Project) =>
       </button>
 
       <form action="/logout" method="POST">
-                    <input type="hidden" name="_token" :value="csrfToken" />
+                    <input type="hidden" name="_token" :value="csrfToken()" />
                     <button
                         type="submit"
                         class="flex items-center gap-1.5 rounded-md border border-indigo-500/30 bg-indigo-600/20 px-3 py-1.5 text-xs font-semibold text-indigo-300 transition hover:bg-indigo-600/30"
