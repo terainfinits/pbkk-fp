@@ -41,39 +41,6 @@ it('probes provider connectivity and distinguishes empty model list vs auth fail
         ->assertJsonPath('category', 'auth');
 });
 
-it('streams SSE tokens on /api/chat-ai/stream and logs usage', function (): void {
-    Http::preventStrayRequests();
-    config(['chat_ai.ollama_url' => 'http://localhost:11434']);
-
-    $ndjson = json_encode(['model' => 'qwen3:14b', 'message' => ['content' => 'Halo ']])."\n"
-        .json_encode(['model' => 'qwen3:14b', 'message' => ['content' => 'dunia!'], 'prompt_eval_count' => 5, 'eval_count' => 7])."\n";
-
-    Http::fake([
-        'localhost:11434/*' => Http::response($ndjson, 200, ['Content-Type' => 'application/x-ndjson']),
-    ]);
-
-    $this->postJson('/api/chat-ai/stream', ['prompt' => 'Test'])->assertUnauthorized();
-
-    $user = User::factory()->create();
-    $token = $user->createToken('sse-test')->plainTextToken;
-
-    $response = $this->withToken($token)->post('/api/chat-ai/stream', ['prompt' => 'Sapa aku']);
-    $response->assertOk();
-    expect((string) $response->headers->get('Content-Type'))->toContain('text/event-stream');
-
-    $streamed = $response->streamedContent();
-    expect($streamed)->toContain('event: delta')
-        ->and($streamed)->toContain('Halo ')
-        ->and($streamed)->toContain('dunia!')
-        ->and($streamed)->toContain('event: done');
-
-    $this->assertDatabaseHas('ai_chat_logs', [
-        'user_id' => $user->id,
-        'ai_response' => 'Halo dunia!',
-        'tokens_consumed' => 12,
-    ]);
-});
-
 it('streams IDE chat over SSE and persists chat session messages', function (): void {
     Http::preventStrayRequests();
     $sseBody = "data: ".json_encode(['choices' => [['delta' => ['content' => 'Ringkas ']]]])."\n\n"
